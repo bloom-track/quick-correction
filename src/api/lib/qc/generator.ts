@@ -99,7 +99,7 @@ export type Generated = {
   missing: number;
 };
 
-export async function generatePaper(input: { patternId: string; chapterIds?: string[]; variant?: number; targetMarks?: number; avoidIds?: string[]; includeDrafts?: boolean }): Promise<Generated> {
+export async function generatePaper(input: { patternId: string; chapterIds?: string[]; variant?: number; targetMarks?: number; avoidIds?: string[]; includeDrafts?: boolean; swaps?: string[] }): Promise<Generated> {
   const db = await databaseClass.get();
   const pattern = await db.paperPattern.findUnique({ where: { id: input.patternId } });
   if (!pattern || !pattern.isActive) throw error.badRequest('Pick one of the available paper patterns');
@@ -209,6 +209,27 @@ export async function generatePaper(input: { patternId: string; chapterIds?: str
   }
 
   const finalLayout = layout.filter((s) => s.questionIds.length);
+
+  // "Swap this question": each id is replaced, in order, by another of the same type and marks,
+  // from the same chapter and difficulty where possible. Marks and sections stay as they were.
+  // Seeded like the rest, so saving a paper gives exactly what was previewed.
+  const swappedOut = new Set<string>();
+  for (const [n, old] of (input.swaps ?? []).entries()) {
+    const section = finalLayout.find((s) => s.questionIds.includes(old));
+    const q = pool.find((x) => x.id === old);
+    if (!section || !q) continue;
+    const onPaper = new Set(finalLayout.flatMap((s) => [...s.questionIds, ...Object.values(s.alternates ?? {})]));
+    const roll = rng(variant * 1000 + n + 7);
+    const best = pool
+      .filter((x) => x.type === q.type && x.marks === q.marks && x.hasAnswer && !x.held && !onPaper.has(x.id) && !swappedOut.has(x.id) && x.id !== old)
+      .map((x) => ({ x, score: (x.chapterId === q.chapterId ? 8 : 0) + (x.complexity === q.complexity ? 3 : 0) + (x.topicId === q.topicId ? 1 : 0) - (avoid.has(x.id) ? 5 : 0) + roll() }))
+      .sort((a, b) => b.score - a.score)[0]?.x;
+    if (!best) continue; // nothing else fits: the question stays
+    swappedOut.add(old);
+    section.questionIds = section.questionIds.map((id) => (id === old ? best.id : id));
+    const alt = section.alternates?.[old];
+    if (alt) { delete section.alternates![old]; section.alternates![best.id] = alt; }
+  }
   const questionIds = finalLayout.flatMap((s) => s.questionIds);
   if (!questionIds.length) throw error.badRequest('The question bank has no questions for these chapters and this pattern yet');
 
