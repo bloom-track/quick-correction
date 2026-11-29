@@ -11,12 +11,13 @@ import {
   Button, Input, FormField, Badge, Alert, AlertDescription, toast, useConfirm,
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from '@bloomneo/uikit';
-import { ArrowLeft, FlaskConical, UserPlus, FileDown, Trash2, Eye, EyeOff, ChevronDown, Loader2, AlertTriangle } from 'lucide-react';
+import { ArrowLeft, FlaskConical, UserPlus, FileDown, Trash2, Eye, EyeOff, ChevronDown, Loader2, AlertTriangle, FileText } from 'lucide-react';
 import { SEO } from '@/shared/SEO';
 import { api } from '@/shared/api';
 import { useLoad, fmtDate, inDays } from '../../lib/useLoad';
 import { PaperSheet } from '../../components/PaperSheet';
 import { ExamPreview } from '../../components/ExamPreview';
+import { downloadExamDocx } from '../../lib/examDocx';
 import type { PaperDetail, Student } from '../../lib/types';
 
 const STATUS: Record<string, string> = { assigned: 'Waiting for answers', evaluating: 'Being marked', evaluated: 'Marked', failed: 'Failed' };
@@ -31,6 +32,7 @@ export default function PaperPage() {
   const [testing, setTesting] = React.useState(false);
   const [preview, setPreview] = React.useState(false);
   const [showSet, setShowSet] = React.useState(false);
+  const [wordBusy, setWordBusy] = React.useState(false);
 
   const [assigning, setAssigning] = React.useState(false);
   const [students, setStudents] = React.useState<Student[]>([]);
@@ -84,6 +86,23 @@ export default function PaperPage() {
     }
   }
 
+  /** The marking scheme goes in only while "Show answers" is on, so a student copy is the default. */
+  async function word() {
+    if (!data || wordBusy) return;
+    setWordBusy(true);
+    try {
+      await downloadExamDocx({
+        eyebrow: data.subject ? `Class ${data.className} · ${data.subject}` : undefined,
+        title: data.title, durationMins: data.durationMins, questions: data.questions, layout: data.layout, includeAnswers: answers,
+      });
+      toast.success(answers ? 'Word file downloaded, with the marking scheme' : 'Word file downloaded');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not build the Word file.');
+    } finally {
+      setWordBusy(false);
+    }
+  }
+
   async function remove() {
     if (!data) return;
     const ok = await confirm({ title: `Delete "${data.title}"?`, description: data.submissions.length ? 'Answers and marks for it are deleted too.' : 'This cannot be undone.', confirmLabel: 'Delete', tone: 'destructive' });
@@ -109,6 +128,7 @@ export default function PaperPage() {
           <Button onClick={testIt} disabled={testing}>{testing ? <Loader2 className="size-4 animate-spin" /> : <FlaskConical className="size-4" />} Test it</Button>
           <Button variant="outline" onClick={openAssign}><UserPlus className="size-4" /> Set for students</Button>
           <Button variant="outline" onClick={() => setPreview(true)}><FileDown className="size-4" /> PDF</Button>
+          <Button variant="outline" onClick={word} disabled={wordBusy}>{wordBusy ? <Loader2 className="size-4 animate-spin" /> : <FileText className="size-4" />} Word</Button>
           <Button variant="ghost" size="icon" aria-label="Delete paper" title="Delete" onClick={remove}><Trash2 className="size-4 text-destructive" /></Button>
         </div>
       </div>

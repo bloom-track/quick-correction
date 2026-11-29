@@ -9,7 +9,7 @@ import { Button } from '@bloomneo/uikit';
 import { FileDown, FileText, X, Loader2, ExternalLink, AlertTriangle } from 'lucide-react';
 import { ExamPaper } from './ExamPaper';
 import { buildExamPdf } from '../lib/examPdf';
-import { buildExamDocx } from '../lib/examDocx';
+import { downloadExamDocx } from '../lib/examDocx';
 import type { LayoutSection, Question } from '../lib/types';
 
 type Props = {
@@ -23,7 +23,7 @@ type Props = {
   onClose: () => void;
 };
 
-const fileName = (t: string, ext = 'pdf') => `${t.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'paper'}.${ext}`;
+const fileName = (t: string) => `${t.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'paper'}.pdf`;
 
 export function ExamPreview({ allowAnswers, onClose, ...paper }: Props) {
   const [answers, setAnswers] = React.useState(false);
@@ -70,11 +70,7 @@ export function ExamPreview({ allowAnswers, onClose, ...paper }: Props) {
     if (wordBusy) return;
     setWordBusy(true);
     try {
-      const blob = await buildExamDocx({ ...paper, includeAnswers: answers });
-      const u = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = u; a.download = fileName(paper.title, 'docx'); a.click();
-      setTimeout(() => URL.revokeObjectURL(u), 10_000);
+      await downloadExamDocx({ ...paper, includeAnswers: answers });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not build the Word file.');
     } finally {

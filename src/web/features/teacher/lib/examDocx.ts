@@ -176,6 +176,16 @@ function answer(q: Q): string {
   return out.join('');
 }
 
+/** Builds the Word file and hands it to the browser as a download. */
+export async function downloadExamDocx(input: DocxInput): Promise<void> {
+  const url = URL.createObjectURL(await buildExamDocx(input));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${input.title.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'paper'}.docx`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 export async function buildExamDocx(input: DocxInput): Promise<Blob> {
   const { total, numbered, instructions } = paperPlan(input.questions);
   const ctx: Ctx = { media: [], rels: [] };
