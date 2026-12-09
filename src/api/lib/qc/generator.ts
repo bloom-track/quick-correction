@@ -31,6 +31,15 @@ const slotOf = (type: string, marks: number) => (type === 'case' ? 'E' : type ==
 /** A multiple-choice section also takes assertion-reason questions: about 1 in 10, as on the board. */
 const fitsType = (qType: string, sectionType: string) => qType === sectionType || (sectionType === 'mcq' && qType === 'assertion_reason');
 
+/**
+ * Moves assertion-reason questions to the end of a multiple-choice section, keeping
+ * every other question, and the assertion-reason ones among themselves, in their order.
+ */
+export function assertionReasonLast(ids: string[], typeOf: Map<string, string>): string[] {
+  const isAr = (id: string) => typeOf.get(id) === 'assertion_reason';
+  return [...ids.filter((id) => !isAr(id)), ...ids.filter(isAr)];
+}
+
 /** Small seeded generator, so a given variant always builds the same paper. */
 function rng(seed: number) {
   let a = (seed * 2654435761) >>> 0;
@@ -230,6 +239,11 @@ export async function generatePaper(input: { patternId: string; chapterIds?: str
     const alt = section.alternates?.[old];
     if (alt) { delete section.alternates![old]; section.alternates![best.id] = alt; }
   }
+  // The board closes a multiple-choice section with its assertion-reason questions
+  // (Q19 and Q20 of 20), so they go last. Done after the top-up and the swaps, which
+  // can add or replace questions, and before the ids are flattened into paper order.
+  const typeOf = new Map(pool.map((q) => [q.id, q.type]));
+  for (const s of finalLayout) if (s.type === 'mcq') s.questionIds = assertionReasonLast(s.questionIds, typeOf);
   const questionIds = finalLayout.flatMap((s) => s.questionIds);
   if (!questionIds.length) throw error.badRequest('The question bank has no questions for these chapters and this pattern yet');
 
