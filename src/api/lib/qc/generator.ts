@@ -105,6 +105,7 @@ function pick(cands: Q[], count: number, slot: string, sectionType: string, weig
       let score = 3 * chapterGap + 2 * owed + (basic ? 4 : 1.5) * levelGap - 1.2 * (n.topic.get(q.topicId) ?? 0) + r() * noise;
       if (arWanted) score += q.type === 'assertion_reason' ? (ar < arWanted ? 1.5 : -3) : 0;
       if (q.held) score -= 10; // waiting on the syllabus check
+      if (q.doubtful) score -= 10; // may be outside the syllabus: reusing a good question comes first
       // This teacher used it recently. Worse than a held question, better than one that can't be marked.
       if (avoid.has(q.id)) score -= 12;
       if (score > bestScore) { bestScore = score; best = i; }
@@ -293,12 +294,12 @@ export async function generatePaper(input: { patternId: string; chapterIds?: str
   // unused questions, biggest first, or drop the biggest while over.
   const target = targetMarks;
   if (target) {
-    const rest = pool.filter((x) => !used.has(x.id)).sort((a, b) => Number(b.hasAnswer) - Number(a.hasAnswer) || Number(a.held) - Number(b.held) || r() - 0.5);
+    const rest = pool.filter((x) => !used.has(x.id)).sort((a, b) => Number(a.doubtful) - Number(b.doubtful) || Number(b.hasAnswer) - Number(a.hasAnswer) || Number(a.held) - Number(b.held) || r() - 0.5);
     for (const q of rest.sort((a, b) => b.marks - a.marks)) {
       if (marks >= target) break;
       if (marks + q.marks > target) continue;
       if (twinOfPaper(q)) continue;
-      const home = layout.find((s) => s.type === q.type && s.marksEach === q.marks)
+      const home = layout.find((s) => fitsType(q.type, s.type) && s.marksEach === q.marks)
         ?? (layout.find((s) => s.title === 'Additional questions') ?? (layout.push({ title: 'Additional questions', note: '', type: q.type as QuestionType, marksEach: q.marks, questionIds: [] }), layout[layout.length - 1]));
       home.questionIds.push(q.id);
       used.add(q.id);
@@ -367,6 +368,6 @@ export async function generatePaper(input: { patternId: string; chapterIds?: str
     durationMins: target ? Math.max(30, Math.round((marks * 1.5) / 15) * 15) : pattern.durationMins,
     missing,
     arShort: Math.max(0, finalLayout.filter((s) => s.type === 'mcq').reduce((n, s) => n + Math.round(s.questionIds.length / 10) - s.questionIds.filter((id) => typeOf.get(id) === 'assertion_reason').length, 0)),
-    weightage: !plan ? null : own ? 'own' : 'cbse',
+    weightage: !plan || missing > 0 ? null : own ? 'own' : 'cbse',
   };
 }

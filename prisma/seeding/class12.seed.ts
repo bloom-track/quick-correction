@@ -54,6 +54,13 @@ async function main() {
     layouts++;
   }
 
+  // An older database already has the board pattern, without the case study choice.
+  for (const p of await db.paperPattern.findMany({ where: { subjectId: subject.id, name: 'Board paper' } })) {
+    const sections = p.sections as any[];
+    if (!sections.some((s) => s.type === 'case' && s.choices === undefined)) continue;
+    await db.paperPattern.update({ where: { id: p.id }, data: { sections: sections.map((s) => (s.type === 'case' && s.choices === undefined ? { ...s, choices: 1 } : s)) } });
+  }
+
   let board = 0;
   if (existsSync(historyFile)) {
     const rows = JSON.parse(readFileSync(historyFile, 'utf8')) as any[];

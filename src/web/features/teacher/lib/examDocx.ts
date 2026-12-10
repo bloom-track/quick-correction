@@ -23,6 +23,8 @@ export type DocxInput = {
 
 const TEXT_W = 10318;            // A4 less 14 mm side margins, in twips
 const IND = 567;                 // 1 cm: question-number column
+/** A4 with its margins and footer; every Word section repeats it. */
+const SECTION = '<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="850" w:right="794" w:bottom="964" w:left="794" w:header="500" w:footer="450" w:gutter="0"/></w:sectPr>';
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /* ── maths ─────────────────────────────────────────────────────────────── */
@@ -70,6 +72,8 @@ type POpts = {
   jc?: 'center' | 'right'; left?: number; hanging?: number; before?: number; after?: number;
   tabs?: { pos: number; val?: 'right' | 'left'; leader?: 'underscore' }[];
   keepNext?: boolean; keepLines?: boolean; pageBreakBefore?: boolean; borders?: ('top' | 'bottom' | 'doubleBottom')[];
+  /** This paragraph is the last of its Word section. */
+  endsSection?: boolean;
 };
 function para(content: string, o: POpts = {}) {
   const b = (o.borders ?? []).map((k) =>
@@ -82,7 +86,8 @@ function para(content: string, o: POpts = {}) {
     (o.tabs ? `<w:tabs>${o.tabs.map((t) => `<w:tab w:val="${t.val ?? 'left'}"${t.leader ? ` w:leader="${t.leader}"` : ''} w:pos="${t.pos}"/>`).join('')}</w:tabs>` : '') +
     `<w:spacing w:before="${o.before ?? 0}" w:after="${o.after ?? 60}"/>` +
     (o.left != null || o.hanging != null ? `<w:ind w:left="${o.left ?? 0}"${o.hanging ? ` w:hanging="${o.hanging}"` : ''}/>` : '') +
-    (o.jc ? `<w:jc w:val="${o.jc}"/>` : '');
+    (o.jc ? `<w:jc w:val="${o.jc}"/>` : '') +
+    (o.endsSection ? SECTION : '');
   return `<w:p><w:pPr>${ppr}</w:pPr>${content}</w:p>`;
 }
 const tab = '<w:r><w:tab/></w:r>';
@@ -153,6 +158,7 @@ async function body(q: Q, number: number | undefined, choice: 'a' | 'b' | undefi
       { left: inner + head, hanging: inner + head, tabs: [...(choice ? [{ pos: IND }] : []), { pos: inner }, { pos: inner + head }], after: 60, keepNext: true });
     out.push(line(lead, 'Assertion (A) :', ar.assertion));
     out.push(line(tab, 'Reason (R) :', ar.reason));
+    out.push(await figure(q, ctx));
     return out.join('');
   }
   out.push(para(`${lead}${runs(q.text)}${marks && !q.parts ? marksRun(q.marks) : ''}`,
@@ -226,7 +232,7 @@ export async function buildExamDocx(input: DocxInput): Promise<Blob> {
   out.push(table([[para(textRun('Candidates must write the Q.P. Code on the title page of the answer-book.', { sz: 18 }), { after: 0 })]], [TEXT_W], { borders: true }));
   out.push(para('', { after: 40 }));
   const note = (no: string, content: string) => para(`${textRun(no)}${tab}${content}`, { left: 624, hanging: 624, tabs: [{ pos: 624 }], after: 80 });
-  const pages = '<w:fldSimple w:instr=" NUMPAGES "><w:r><w:rPr><w:b/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>';
+  const pages = '<w:fldSimple w:instr=" SECTIONPAGES "><w:r><w:rPr><w:b/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>';
   out.push(table([[[
     para(bold('NOTE :'), { after: 60 }),
     note('(I)', `${textRun('Please check that this question paper contains ')}${pages}${textRun(' printed pages.')}`),
@@ -247,17 +253,18 @@ export async function buildExamDocx(input: DocxInput): Promise<Blob> {
 
   // Sections
   for (const s of sections) {
-    out.push(para(bold(`SECTION ${s.letter}`, { sz: 23 }), { jc: 'center', before: 240, after: 100, keepNext: true }));
+    out.push(para(bold(s.heading.toUpperCase(), { sz: 23 }), { jc: 'center', before: 240, after: 100, keepNext: true }));
     out.push(para(`${rich(s.note, { i: true })}${s.each != null ? `${tab}${textRun(`${s.items.length}×${s.each}=${s.marks}`, { i: true })}` : ''}`,
       { tabs: [{ pos: TEXT_W, val: 'right' }], after: 160, keepNext: true }));
     const intro = arIntroFor(s.items);
     for (const item of s.items) out.push(await entry(item, s.each == null, intro && intro.at === item.n ? intro.text : null, ctx));
   }
-  out.push(para(bold('*****'), { jc: 'center', before: 300 }));
+  // The marking scheme is a Word section of its own, so the cover counts only the paper's pages.
+  out.push(para(bold('*****'), { jc: 'center', before: 300, endsSection: !!input.includeAnswers }));
 
   // Marking scheme
   if (input.includeAnswers) {
-    out.push(para(bold('MARKING SCHEME', { sz: 24 }), { jc: 'center', pageBreakBefore: true, after: 40, borders: ['top', 'bottom'] }));
+    out.push(para(bold('MARKING SCHEME', { sz: 24 }), { jc: 'center', after: 40, borders: ['top', 'bottom'] }));
     out.push(para(textRun('For the teacher. Accept any other correct method and award marks accordingly.', { i: true, sz: 19, color: '555555' }), { jc: 'center', after: 120 }));
     for (const { q, n } of sections.flatMap((s) => s.items)) {
       out.push(para(`${bold(`${n}.`)}${tab}${bold(String(q.marks))}`, { tabs: [{ pos: TEXT_W, val: 'right' }], before: 100, after: 20, keepNext: true }));
@@ -300,7 +307,7 @@ function parts(bodyXml: string, code: string, ctx: Ctx): { name: string; data: U
     f('word/footer1.xml',
       `<w:ftr ${NS}><w:p><w:pPr><w:tabs><w:tab w:val="center" w:pos="${Math.floor(TEXT_W / 2)}"/></w:tabs></w:pPr><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${esc(code)}</w:t><w:tab/><w:t xml:space="preserve">Page </w:t></w:r><w:fldSimple w:instr=" PAGE "><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve"> of </w:t></w:r><w:fldSimple w:instr=" NUMPAGES "><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple></w:p></w:ftr>`),
     f('word/document.xml',
-      `<w:document ${NS}><w:body>${bodyXml}<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="850" w:right="794" w:bottom="964" w:left="794" w:header="500" w:footer="450" w:gutter="0"/></w:sectPr></w:body></w:document>`),
+      `<w:document ${NS}><w:body>${bodyXml}${SECTION}</w:body></w:document>`),
     ...ctx.media.map((m) => ({ name: `word/media/${m.name}`, data: m.data })),
   ];
 }

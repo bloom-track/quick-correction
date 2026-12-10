@@ -184,7 +184,7 @@ export function ExamPaper({ title, pattern, eyebrow, durationMins, questions, la
         return (
           <section key={s.title} className="exam-section">
             <div className="exam-section-head">
-              <h3>Section {s.letter}</h3>
+              <h3>{s.heading}</h3>
               <div><p><Rich text={s.note} /></p>{s.each != null && <span>{s.items.length}×{s.each}={s.marks}</span>}</div>
             </div>
             <ol className="exam-qs">

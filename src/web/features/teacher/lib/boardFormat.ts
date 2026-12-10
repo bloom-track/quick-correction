@@ -8,7 +8,9 @@ import type { LayoutSection, Question } from './types';
 export type PaperInfo = { title: string; eyebrow?: string; pattern?: string; questions: Question[]; layout?: LayoutSection[] | null };
 export type Item = { q: Question; n: number; caseNo?: number };
 export type BoardSection = {
-  title: string; letter: string; type: string; items: Item[]; marks: number;
+  title: string; letter: string; type: string;
+  /** "Section A", or the title as it is for the questions added to reach a custom total. */
+  heading: string; items: Item[]; marks: number;
   /** The marks of every question here, or null when they differ and each must show its own. */
   each: number | null;
   note: string;
@@ -67,23 +69,26 @@ export function boardPaper({ title, eyebrow, pattern, questions, layout }: Paper
     const each = same ? qs[0].marks : null;
     const count = qs.length;
     const note = `This section has **${count}** ${kind(type, each, count)}${each ? ` carrying ${marksText(each)}${count > 1 ? ' each' : ''}` : ''}.`;
-    return { title: name, letter: name.replace(/^Section\s+/i, ''), type, items, marks, each, note };
+    const letter = name.replace(/^Section\s+/i, '');
+    return { title: name, letter, heading: letter === name ? name : `Section ${letter}`, type, items, marks, each, note };
   });
 
   // "Class 10 · Mathematics (Standard)": a Basic paper is set from the Standard syllabus, so the pattern says which it is.
   const [cls = '', subjectName = 'Mathematics'] = (eyebrow ?? '').split('·').map((s) => s.trim());
   const classNo = cls.match(/\d+/)?.[0] ?? '';
-  const basic = /\bbasic\b/i.test(`${pattern ?? ''} ${title}`);
+  const basic = /\(basic\)/i.test(pattern || title);
   const level = classNo === '10' && /math/i.test(subjectName) ? (basic ? ' (Basic)' : ' (Standard)') : '';
   const subject = `${subjectName.replace(/\s*\((standard|basic)\)/i, '')}${level}`;
   // Our own code in the board's style: /P/ marks it as a practice paper, not a CBSE one.
   const code = `${classNo === '12' ? '65' : classNo === '10' ? (basic ? '430' : '30') : classNo || '00'}/P/1`;
 
+  const lettered = sections.filter((s) => s.heading !== s.title || /^Section\s/i.test(s.title));
+  const others = sections.filter((s) => !lettered.includes(s));
   const instructions = [
     `This question paper contains **${questions.length}** questions. **All** questions are **compulsory**.`,
-    sections.length === 1
-      ? `This question paper has one section, **Section ${sections[0].letter}**.`
-      : `This question paper is divided into **${WORDS[sections.length] ?? sections.length}** Sections – ${list(sections.map((s) => `**${s.letter}**`))}.`,
+    `${lettered.length === 1
+      ? `This question paper has one section, **${lettered[0].heading}**`
+      : `This question paper is divided into **${WORDS[lettered.length] ?? lettered.length}** Sections – ${list(lettered.map((s) => `**${s.letter}**`))}`}${others.length ? `, followed by ${list(others.map((s) => `**${s.title}**`))}` : ''}.`,
     ...sections.map((s) => {
       const ar = s.items.filter((i) => i.q.type === 'assertion_reason');
       const rest = s.items.filter((i) => i.q.type !== 'assertion_reason');
@@ -91,14 +96,14 @@ export function boardPaper({ title, eyebrow, pattern, questions, layout }: Paper
       // Assertion-reason named separately only when it closes the section, as it does on a board paper.
       if (s.type === 'mcq' && ar.length && rest.length && ar[0].n > rest[rest.length - 1].n) {
         const arText = ar.length === 1 ? `question number **${ar[0].n}** is an Assertion-Reason based question` : `questions number ${list(ar.map((i) => `**${i.n}**`))} are Assertion-Reason based questions`;
-        return `In **Section ${s.letter},** ${span(rest)} ${rest.length === 1 ? 'a ' : ''}${kind('mcq', s.each, rest.length)} and ${arText} of ${s.each ? `${marksText(s.each)} each` : marksText(s.marks)}.`;
+        return `In **${s.heading},** ${span(rest)} ${rest.length === 1 ? 'a ' : ''}${kind('mcq', s.each, rest.length)} and ${arText} of ${s.each ? `${marksText(s.each)} each` : marksText(s.marks)}.`;
       }
-      return `In **Section ${s.letter},** ${span(s.items)} ${s.items.length === 1 ? 'a ' : ''}${kind(s.type, s.each, s.items.length)} ${carrying}.`;
+      return `In **${s.heading},** ${span(s.items)} ${s.items.length === 1 ? 'a ' : ''}${kind(s.type, s.each, s.items.length)} ${carrying}.`;
     }),
   ];
   const choices = sections.map((s) => ({ s, k: s.items.filter((i) => i.q.alternate).length })).filter((c) => c.k);
   instructions.push(choices.length
-    ? `There is no overall choice. However, an internal choice has been provided in ${list(choices.map(({ s, k }) => `${k} question${k === 1 ? '' : 's'} in Section ${s.letter}`))}.`
+    ? `There is no overall choice. However, an internal choice has been provided in ${list(choices.map(({ s, k }) => `${k} question${k === 1 ? '' : 's'} in ${s.heading}`))}.`
     : 'There is no overall choice.');
   if (classNo === '10' && /math/i.test(subject)) instructions.push('Draw neat diagrams wherever required. Take π = 22/7 wherever required, if not stated.');
   instructions.push('Use of calculator is **not** allowed.');
