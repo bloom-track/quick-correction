@@ -10,6 +10,7 @@ import { databaseClass } from '@bloomneo/appkit/database';
 import { errorClass } from '@bloomneo/appkit/error';
 import { questionsByIds, totalMarks, type LayoutSection } from '../../lib/qc/questions.js';
 import { generatePaper } from '../../lib/qc/generator.js';
+import { unitsFor } from '../../lib/qc/units.js';
 import { subjectInfo } from '../../lib/qc/subjects.js';
 import { queueMarking } from '../../lib/qc/marking.js';
 import { storePage, MAX_PAGES } from '../../lib/qc/pages.js';
@@ -54,6 +55,11 @@ export const tutorService = {
           totalMarks: (p.sections as any[]).reduce((n, s) => n + s.count * s.marksEach, 0),
         })),
         chapters,
+        // CBSE's marks per unit where the board publishes them, and Class 10 Maths also has a Basic paper.
+        units: unitsFor(board?.name ?? '', cls?.name ?? '', subject.name)?.map((u) => ({
+          name: u.name, marks: u.marks, chapterIds: chapters.filter((c: any) => u.chapters.includes(c.name)).map((c: any) => c.id),
+        })) ?? null,
+        basic: !!unitsFor(board?.name ?? '', cls?.name ?? '', subject.name) && cls?.name === 'Class 10',
       });
     }
     return { subjects: out };
@@ -151,14 +157,14 @@ export const tutorService = {
 
   async createPaper(
     _teacherId: string,
-    input: { patternId?: string; chapterIds?: string[]; targetMarks?: number; title?: string; variant?: number; preview?: boolean; swaps?: unknown },
+    input: { patternId?: string; chapterIds?: string[]; targetMarks?: number; title?: string; variant?: number; preview?: boolean; swaps?: unknown; chapterMarks?: Record<string, number>; level?: string },
   ) {
     const teacherId = _teacherId;
     if (!input.patternId) throw error.badRequest('Pick a paper pattern');
     const targetMarks = input.targetMarks && input.targetMarks > 0 ? Math.min(Math.round(input.targetMarks), 200) : undefined;
     const recent = await (await databaseClass.get()).paper.findMany({ where: { teacherId }, orderBy: { createdAt: 'desc' }, take: 10, select: { questionIds: true } });
     const avoidIds = recent.flatMap((p: { questionIds: unknown }) => p.questionIds as string[]);
-    const gen = await generatePaper({ patternId: input.patternId, chapterIds: input.chapterIds, variant: input.variant ?? 0, targetMarks, avoidIds, swaps: Array.isArray(input.swaps) ? input.swaps.filter((x): x is string => typeof x === 'string').slice(0, 60) : [] });
+    const gen = await generatePaper({ patternId: input.patternId, chapterIds: input.chapterIds, variant: input.variant ?? 0, targetMarks, avoidIds, chapterMarks: input.chapterMarks, level: input.level, swaps: Array.isArray(input.swaps) ? input.swaps.filter((x): x is string => typeof x === 'string').slice(0, 60) : [] });
     const title = input.title?.trim() || (gen.allChapters ? gen.patternName : `${gen.patternName} — ${gen.chapterNames.length === 1 ? gen.chapterNames[0] : `${gen.chapterNames.length} chapters`}`);
     const shortBy = targetMarks && gen.marks < targetMarks ? targetMarks - gen.marks : 0;
 
@@ -167,7 +173,7 @@ export const tutorService = {
     if (input.preview) {
       return {
         preview: true, title, pattern: gen.patternName, durationMins: gen.durationMins, marks: gen.marks,
-        shortBy, missingQuestions: gen.missing, layout: gen.layout,
+        shortBy, missingQuestions: gen.missing, layout: gen.layout, weightage: gen.weightage, arShort: gen.arShort,
         questions: await questionsByIds(gen.questionIds, { layout: gen.layout, withAnswers: true }),
       };
     }

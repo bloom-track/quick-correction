@@ -16,74 +16,90 @@
   background: #fff;
   color: var(--ink);
   color-scheme: light;
-  font-family: 'Times New Roman', Times, 'Liberation Serif', 'Noto Serif', serif;
+  font-family: 'Century Schoolbook', 'TeX Gyre Schola', Century, 'Times New Roman', 'Liberation Serif', serif;
   font-size: 10.5pt;
   line-height: 1.5;
   text-align: left;
   hyphens: manual;
+  /* The same text settings on screen and in the drawn PDF, so lines wrap alike. */
+  text-rendering: geometricPrecision;
+  font-kerning: normal;
+  font-feature-settings: normal;
 }
 .exam-sheet *, .exam-sheet *::before, .exam-sheet *::after { box-sizing: border-box; }
-.exam-sheet p, .exam-sheet ol, .exam-sheet ul, .exam-sheet h1, .exam-sheet h2, .exam-sheet h3 { margin: 0; padding: 0; }
+.exam-sheet p, .exam-sheet ol, .exam-sheet ul, .exam-sheet h1, .exam-sheet h2, .exam-sheet h3, .exam-sheet h4, .exam-sheet dl, .exam-sheet dd { margin: 0; padding: 0; }
 .exam-sheet ol, .exam-sheet ul { list-style: none; }
 
-/* Header block */
-.exam-head { text-align: center; padding-bottom: 3mm; border-bottom: 1.5pt double var(--rule); margin-bottom: 4mm; }
-.exam-eyebrow { font-size: 9.5pt; letter-spacing: 0.18em; text-transform: uppercase; font-weight: 700; }
-.exam-title { margin-top: 1.5mm; font-size: 17pt; font-weight: 700; line-height: 1.2; }
-.exam-meta { display: flex; justify-content: space-between; margin-top: 3.5mm; font-size: 10.5pt; font-weight: 700; }
-.exam-candidate { display: flex; gap: 8mm; margin-top: 4mm; font-size: 10pt; font-weight: 400; }
-.exam-candidate span { flex: 1; display: flex; gap: 2mm; align-items: baseline; text-align: left; }
-.exam-candidate span::after { content: ''; flex: 1; border-bottom: 0.6pt solid var(--ink); transform: translateY(-1pt); }
-.exam-candidate span:first-child { flex: 2.2; }
+/* Cover */
+.exam-head { margin-bottom: 5mm; padding-bottom: 3mm; border-bottom: 0.8pt dashed var(--rule); }
+.exam-top { display: flex; justify-content: space-between; align-items: center; font-size: 17pt; font-weight: 700; }
+.exam-set { background: #000; color: #fff; padding: 0.8mm 4mm; }
+.exam-ids { display: flex; justify-content: space-between; align-items: flex-end; gap: 6mm; margin-top: 4mm; }
+.exam-roll > span { display: block; font-weight: 700; margin-bottom: 1.5mm; }
+.exam-roll > div { display: flex; }
+.exam-roll i { width: 9mm; height: 9mm; border: 0.8pt solid var(--ink); margin-right: -0.8pt; }
+.exam-code { width: 70mm; }
+.exam-code > p:first-child { text-align: right; font-weight: 700; margin-bottom: 1.5mm; }
+.exam-code > p:first-child b { font-size: 18pt; margin-left: 2mm; }
+.exam-code > p:last-child { border: 0.8pt solid var(--ink); padding: 1mm 2mm; font-size: 9pt; line-height: 1.35; }
+.exam-note { border: 0.8pt dashed var(--ink); padding: 2mm 3mm; margin-top: 3mm; }
+.exam-note h3 { font-size: 10.5pt; font-weight: 700; margin-bottom: 1mm; }
+.exam-note li { display: grid; grid-template-columns: 11mm 1fr; margin-bottom: 1.6mm; text-align: justify; }
+.exam-subject { margin-top: 7mm; text-align: center; font-size: 16pt; font-weight: 700; text-transform: uppercase; }
+.exam-title { text-align: center; font-size: 10pt; margin-top: 1mm; }
+.exam-meta { display: flex; justify-content: space-between; margin-top: 5mm; font-style: italic; }
 
 /* General instructions */
-.exam-instr { margin-bottom: 5mm; font-size: 10pt; }
-.exam-instr h3 { font-size: 10.5pt; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 1.2mm; }
-.exam-instr ol { counter-reset: instr; }
-.exam-instr li { counter-increment: instr; position: relative; padding-left: 6.5mm; margin-bottom: 0.8mm; }
-.exam-instr li::before { content: counter(instr) '.'; position: absolute; left: 0; width: 5mm; text-align: right; }
-.exam-instr table { border-collapse: collapse; margin: 1.2mm 0 1.2mm 6.5mm; font-size: 9.5pt; }
-.exam-instr th, .exam-instr td { border: 0.6pt solid var(--ink); padding: 0.5mm 3mm; text-align: center; }
-.exam-instr th { font-weight: 700; }
+.exam-instr { margin-bottom: 5mm; font-style: italic; }
+.exam-instr h3 { font-size: 11pt; font-weight: 700; margin-bottom: 1.5mm; }
+.exam-instr > p { margin-bottom: 1.5mm; }
+.exam-instr li { display: grid; grid-template-columns: 11mm 1fr; margin-bottom: 1.4mm; text-align: justify; }
 
 /* Sections */
 .exam-section { margin-top: 5mm; }
-.exam-section-head { break-after: avoid; text-align: center; margin-bottom: 3.5mm; }
-.exam-section-head h3 { font-size: 12pt; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; padding: 0.8mm 0; border-top: 0.8pt solid var(--rule); border-bottom: 0.8pt solid var(--rule); }
-.exam-section-head p { margin-top: 1.2mm; font-size: 9.5pt; font-style: italic; color: var(--faint); }
+.exam-section-head { break-after: avoid; margin-bottom: 4mm; }
+.exam-section-head h3 { text-align: center; font-size: 11.5pt; font-weight: 700; text-transform: uppercase; }
+.exam-section-head > div { display: flex; justify-content: space-between; align-items: flex-end; gap: 6mm; margin-top: 2.5mm; font-style: italic; }
+.exam-section-head > p { text-align: center; margin-top: 1.2mm; font-size: 9.5pt; font-style: italic; color: var(--faint); }
 
 /* Questions */
-.exam-qs > li { break-inside: avoid; margin-bottom: 4.2mm; }
-.exam-qs > li.exam-q-long { break-inside: auto; }
-.exam-row { display: grid; grid-template-columns: 8mm 1fr auto; column-gap: 1.5mm; align-items: start; }
-.exam-qn { text-align: right; font-weight: 700; }
-.exam-marks { padding-left: 4mm; font-weight: 700; white-space: nowrap; text-align: right; min-width: 11mm; }
+.exam-qs > li { break-inside: avoid; margin-bottom: 5mm; }
+.exam-row { display: grid; grid-template-columns: 10mm 1fr 11mm; align-items: start; }
+.exam-qn { font-weight: 700; }
+.exam-marks { display: block; text-align: right; font-style: italic; white-space: nowrap; }
+.exam-body { display: flex; gap: 3mm; min-width: 0; }
+.exam-choice { flex: none; width: 7mm; }
+.exam-main { flex: 1; min-width: 0; }
 .exam-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.exam-sheet .exam-indent { margin-left: 9.5mm; }
-.exam-fig { display: block; max-height: 55mm; max-width: 100%; margin: 2mm 0; }
+.exam-fig { display: block; max-height: 55mm; max-width: 100%; margin: 2mm auto; }
 
-.exam-sheet .exam-opts { display: grid; margin-top: 1.4mm; column-gap: 6mm; row-gap: 0.8mm; }
+.exam-sheet .exam-opts { display: grid; margin-top: 2mm; column-gap: 8mm; row-gap: 1.6mm; }
 .exam-opts.c1 { grid-template-columns: 1fr; }
 .exam-opts.c2 { grid-template-columns: 1fr 1fr; }
-.exam-opts.c4 { grid-template-columns: repeat(4, 1fr); }
-.exam-opts li { display: flex; gap: 1.6mm; min-width: 0; }
-.exam-opts li > span:first-child { font-weight: 700; flex: none; }
+.exam-opts li, .exam-ar-intro li { display: flex; gap: 3mm; min-width: 0; }
+.exam-opts li > span:first-child, .exam-ar-intro li > span:first-child { flex: none; width: 7mm; }
 .exam-opts li > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 
-.exam-sheet .exam-parts { margin-top: 1.6mm; }
-.exam-parts li { display: grid; grid-template-columns: 8mm 1fr auto; column-gap: 1.5mm; margin-bottom: 1.2mm; }
-.exam-parts li > span:first-child { text-align: right; }
+.exam-ar { display: grid; grid-template-columns: 31mm 1fr; row-gap: 2mm; }
+.exam-ar dt { font-style: italic; }
+.exam-sheet .exam-ar-intro { margin-bottom: 4mm; }
+.exam-ar-intro > p { font-style: italic; text-align: justify; margin-bottom: 2mm; }
+.exam-sheet .exam-ar-intro ol { padding-left: 10mm; }
+.exam-ar-intro li { margin-bottom: 1mm; }
 
-.exam-sheet .exam-or { display: flex; align-items: center; gap: 3mm; margin: 2.4mm 0 2.4mm 9.5mm; font-weight: 700; font-size: 10pt; letter-spacing: 0.1em; break-after: avoid; }
-.exam-or::before, .exam-or::after { content: ''; flex: 1; border-top: 0.6pt solid var(--ink); }
+.exam-sheet .exam-case { text-align: center; font-size: 10.5pt; font-weight: 700; margin-bottom: 2mm; }
 
-.exam-end { margin-top: 8mm; text-align: center; font-weight: 700; letter-spacing: 0.2em; font-size: 10pt; }
+.exam-sheet .exam-parts { margin-top: 2mm; }
+.exam-parts li { display: grid; grid-template-columns: 10mm 1fr 8mm; column-gap: 1.5mm; margin-bottom: 1.6mm; }
+
+.exam-sheet .exam-or { margin: 2.4mm 0; text-align: center; font-weight: 700; break-after: avoid; }
+
+.exam-end { margin-top: 8mm; text-align: center; font-weight: 700; }
 
 /* Marking scheme */
 .exam-key { break-before: page; }
 .exam-key .exam-qs > li { margin-bottom: 3.2mm; font-size: 10pt; }
 .exam-sheet .exam-key-a { margin-left: 0; }
-.exam-key .exam-or { margin-left: 0; }
 .exam-sheet .exam-steps { margin: 1mm 0 0 0; }
 .exam-steps li { display: flex; justify-content: space-between; gap: 4mm; border-top: 0.4pt dotted #888; padding: 0.4mm 0; }
 .exam-steps li > span:last-child { flex: none; font-weight: 700; }

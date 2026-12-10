@@ -93,7 +93,7 @@ export default function PaperPage() {
     try {
       await downloadExamDocx({
         eyebrow: data.subject ? `Class ${data.className} · ${data.subject}` : undefined,
-        title: data.title, durationMins: data.durationMins, questions: data.questions, layout: data.layout, includeAnswers: answers,
+        title: data.title, pattern: data.pattern, durationMins: data.durationMins, questions: data.questions, layout: data.layout, includeAnswers: answers,
       });
       toast.success(answers ? 'Word file downloaded, with the marking scheme' : 'Word file downloaded');
     } catch (err) {
@@ -177,7 +177,7 @@ export default function PaperPage() {
       {preview && (
         <ExamPreview
           eyebrow={data.subject ? `Class ${data.className} · ${data.subject}` : undefined}
-          title={data.title} durationMins={data.durationMins} questions={data.questions} layout={data.layout}
+          title={data.title} pattern={data.pattern} durationMins={data.durationMins} questions={data.questions} layout={data.layout}
           allowAnswers onClose={() => setPreview(false)}
         />
       )}

@@ -8,12 +8,14 @@ import { createPortal } from 'react-dom';
 import { Button } from '@bloomneo/uikit';
 import { FileDown, FileText, X, Loader2, ExternalLink, AlertTriangle } from 'lucide-react';
 import { ExamPaper } from './ExamPaper';
+import { boardPaper } from '../lib/boardFormat';
 import { buildExamPdf } from '../lib/examPdf';
 import { downloadExamDocx } from '../lib/examDocx';
 import type { LayoutSection, Question } from '../lib/types';
 
 type Props = {
   title: string;
+  pattern?: string;
   eyebrow?: string;
   durationMins: number;
   questions: Question[];
@@ -48,7 +50,7 @@ export function ExamPreview({ allowAnswers, onClose, ...paper }: Props) {
     const t = setTimeout(async () => {
       try {
         const parts = [paperRef.current, answers ? keyRef.current : null].filter(Boolean) as HTMLElement[];
-        const blob = await buildExamPdf(parts, (d, n) => live && setProgress([d, n]));
+        const blob = await buildExamPdf(parts, boardPaper(paper).code, (d, n) => live && setProgress([d, n]));
         if (!live) return;
         made = URL.createObjectURL(blob);
         setUrl(made); setProgress(null);

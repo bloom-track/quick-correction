@@ -1,19 +1,23 @@
 /**
- * ExamPaper — the question paper laid out like a printed board paper: header
- * with time and marks, numbered general instructions, a banner per section,
- * marks down the right margin, options in columns and a centred OR. It is a
- * fixed A4 sheet in black on white, so the PDF (the browser's Save as PDF)
+ * ExamPaper — the question paper laid out like a CBSE board paper: cover with
+ * roll number boxes and the note, italic general instructions, section headings
+ * with their marks total, assertion-reason under common codes, case studies and
+ * (a) OR (b) choices. It is a fixed A4 sheet in black on white, so the PDF
  * matches the screen. With `includeAnswers` a marking scheme follows on new
  * pages. PaperSheet stays the on-screen working view.
  */
+import * as React from 'react';
 import { MathText } from '@/shared/MathText';
 import type { LayoutSection, Question } from '../lib/types';
+import { AR_CODES, arIntroFor, assertionReason, boardPaper, roman, type Item } from '../lib/boardFormat';
 import './exam-paper.css';
 
 type Q = Omit<Question, 'section' | 'alternate'>;
 
 type Props = {
   title: string;
+  /** The pattern's name, which says whether this is a Basic paper. */
+  pattern?: string;
   /** e.g. "Class 12 · Mathematics" */
   eyebrow?: string;
   durationMins: number;
@@ -38,46 +42,77 @@ function width(s: string) {
 }
 export function columns(options: (string | number)[]) {
   const longest = Math.max(...options.map((o) => width(String(o))));
-  return longest <= 14 ? 'c4' : longest <= 46 ? 'c2' : 'c1';
+  return longest <= 22 ? 'c2' : 'c1';
 }
 
 /** Part labels may or may not carry their own brackets. */
 export const label = (l: string) => `(${l.replace(/^\(|\)$/g, '')})`;
 
-function Marks({ n }: { n: number }) {
-  return <span className="exam-marks">[{n}]</span>;
+/** **bold** inside a line of the paper's own wording. */
+function Rich({ text }: { text: string }) {
+  return <>{text.split('**').map((part, i) => (i % 2 ? <b key={i}>{part}</b> : <React.Fragment key={i}>{part}</React.Fragment>))}</>;
 }
 
-function Body({ q, number }: { q: Q; number?: number }) {
+function Marks({ n }: { n: number }) {
+  return <span className="exam-marks">{n}</span>;
+}
+
+/** One question under its number; `choice` is the (a) or (b) of an internal choice. */
+function Body({ q, number, choice, marks }: { q: Q; number?: number; choice?: 'a' | 'b'; marks: boolean }) {
+  const ar = assertionReason(q);
   const cols = q.options ? columns(q.options) : 'c2';
   return (
-    <>
-      <div className="exam-row">
-        <span className="exam-qn">{number != null ? `${number}.` : ''}</span>
-        <p className="exam-text"><MathText text={q.text} /></p>
-        <Marks n={q.marks} />
+    <div className="exam-row">
+      <span className="exam-qn">{number != null ? `${number}.` : ''}</span>
+      <div className="exam-body">
+        {choice && <span className="exam-choice">({choice})</span>}
+        <div className="exam-main">
+          {ar ? (
+            <dl className="exam-ar">
+              <dt>Assertion (A) :</dt><dd><MathText text={ar.assertion} /></dd>
+              <dt>Reason (R) :</dt><dd><MathText text={ar.reason} /></dd>
+            </dl>
+          ) : <p className="exam-text"><MathText text={q.text} /></p>}
+          {q.figureSvg && <img className="exam-fig" alt={q.figureAlt || 'Figure'} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(q.figureSvg)}`} />}
+          {q.options && !ar && (
+            <ol className={`exam-opts ${cols}`}>
+              {q.options.map((o, i) => (
+                <li key={i}><span>({String.fromCharCode(65 + i)})</span><span><MathText text={String(o)} /></span></li>
+              ))}
+            </ol>
+          )}
+          {q.parts && (
+            <ol className="exam-parts">
+              {q.parts.map((p, i) => (
+                <li key={p.label}>
+                  <span>({roman(i)})</span>
+                  <span className="exam-text"><MathText text={p.text} /></span>
+                  <Marks n={p.marks} />
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
       </div>
-      {q.figureSvg && (
-        <img className="exam-fig exam-indent" alt={q.figureAlt || 'Figure'} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(q.figureSvg)}`} />
+      <span>{marks && !q.parts && <Marks n={q.marks} />}</span>
+    </div>
+  );
+}
+
+/** The question, its OR alternative, and the headings printed above it. */
+function Entry({ item, marks, arIntro }: { item: Item; marks: boolean; arIntro?: string }) {
+  const { q, n, caseNo } = item;
+  return (
+    <>
+      {arIntro && (
+        <div className="exam-ar-intro">
+          <p><Rich text={arIntro} /></p>
+          <ol>{AR_CODES.map((c, i) => <li key={i}><span>({String.fromCharCode(65 + i)})</span><span><Rich text={c} /></span></li>)}</ol>
+        </div>
       )}
-      {q.options && (
-        <ol className={`exam-opts exam-indent ${cols}`}>
-          {q.options.map((o, i) => (
-            <li key={i}><span>({String.fromCharCode(65 + i)})</span><span><MathText text={String(o)} /></span></li>
-          ))}
-        </ol>
-      )}
-      {q.parts && (
-        <ol className="exam-parts">
-          {q.parts.map((p) => (
-            <li key={p.label}>
-              <span>{label(p.label)}</span>
-              <span className="exam-text"><MathText text={p.text} /></span>
-              <Marks n={p.marks} />
-            </li>
-          ))}
-        </ol>
-      )}
+      {caseNo != null && <h4 className="exam-case">Case Study – {caseNo}</h4>}
+      <Body q={q} number={n} choice={q.alternate ? 'a' : undefined} marks={marks} />
+      {q.alternate && (<><div className="exam-or">OR</div><Body q={q.alternate} choice="b" marks={marks} /></>)}
     </>
   );
 }
@@ -98,27 +133,8 @@ function Answer({ q }: { q: Q }) {
   );
 }
 
-/** Sections in print order, question numbers and the default general instructions. */
-export function paperPlan(questions: Question[]) {
-  const total = questions.reduce((n, q) => n + q.marks, 0);
-  const order: string[] = [];
-  for (const q of questions) if (!order.includes(q.section)) order.push(q.section);
-  const sections = order.map((s) => ({ title: s, qs: questions.filter((q) => q.section === s) }));
-  let n = 0;
-  const numbered = sections.map((s) => ({ ...s, items: s.qs.map((q) => ({ q, n: ++n })) }));
-  const choice = numbered.filter((s) => s.qs.some((q) => q.alternate)).map((s) => s.title.replace(/^Section\s+/i, ''));
-  const instructions = [
-    `This question paper contains ${questions.length} questions. All questions are compulsory unless an internal choice is given.`,
-    `The paper has ${sections.length} section${sections.length === 1 ? '' : 's'}, as shown below.`,
-    ...(choice.length ? [`There is an internal choice (OR) in Section${choice.length > 1 ? 's' : ''} ${choice.join(', ')}. Attempt only one of the two alternatives.`] : []),
-    'The marks for each question or part are shown in brackets at the right of the page.',
-    'Show all the steps of your working. Use of a calculator is not permitted.',
-  ];
-  return { total, sections, numbered, instructions };
-}
-
-export function ExamPaper({ title, eyebrow, durationMins, questions, layout, includeAnswers, only }: Props) {
-  const { total, numbered, instructions } = paperPlan(questions);
+export function ExamPaper({ title, pattern, eyebrow, durationMins, questions, layout, includeAnswers, only }: Props) {
+  const { total, sections, instructions, code, subject, className, board } = boardPaper({ title, pattern, eyebrow, questions, layout });
 
   const showPaper = only !== 'key';
   const showKey = only === 'key' || (includeAnswers && only !== 'paper');
@@ -126,58 +142,61 @@ export function ExamPaper({ title, eyebrow, durationMins, questions, layout, inc
   return (
     <article className="exam-sheet">
       {showPaper && (<>
-      <header className="exam-head">
-        {eyebrow && <p className="exam-eyebrow">{eyebrow}</p>}
-        <h1 className="exam-title">{title}</h1>
-        <div className="exam-meta">
-          <span>Time allowed: {duration(durationMins)}</span>
-          <span>Maximum marks: {total}</span>
+      {/* A full paper keeps its cover on a page of its own, as the board does. */}
+      <header className="exam-head" data-break={board ? 'after' : undefined}>
+        <div className="exam-top"><span>Series : PRACTICE</span><span className="exam-set">SET – 1</span></div>
+        <div className="exam-ids">
+          <div className="exam-roll">
+            <span>Roll No.</span>
+            <div>{Array.from({ length: 8 }, (_, i) => <i key={i} />)}</div>
+          </div>
+          <div className="exam-code">
+            <p>Q.P. Code <b>{code}</b></p>
+            <p>Candidates must write the Q.P. Code on the title page of the answer-book.</p>
+          </div>
         </div>
-        <div className="exam-candidate"><span>Name</span><span>Roll no.</span><span>Date</span></div>
+        <div className="exam-note">
+          <h3>NOTE :</h3>
+          <ol>
+            <li><span>(I)</span><span>Please check that this question paper contains <b className="exam-pagecount">–</b> printed pages.</span></li>
+            <li><span>(II)</span><span>Q.P. Code given on the right hand side of the question paper should be written on the title page of the answer-book by the candidate.</span></li>
+            <li><span>(III)</span><span>Please check that this question paper contains <b>{questions.length}</b> questions.</span></li>
+            <li><span>(IV)</span><span><b>Please write down the Serial Number of the question in the answer-book before attempting it.</b></span></li>
+            {board && <li><span>(V)</span><span>15 minutes have been allotted to read this question paper. Students will not write any answer in the answer-book during this period.</span></li>}
+          </ol>
+        </div>
+        <h1 className="exam-subject">{subject}</h1>
+        <p className="exam-title">{[className, title].filter(Boolean).join(' · ')}</p>
+        <div className="exam-meta">
+          <span>Time allowed : <b>{duration(durationMins)}</b></span>
+          <span>Maximum Marks : <b>{total}</b></span>
+        </div>
       </header>
 
       <section className="exam-instr">
-        <h3>General instructions</h3>
-        <ol>{instructions.map((t, i) => <li key={i}>{t}</li>)}</ol>
-        <table>
-          <thead><tr><th>Section</th><th>Questions</th><th>Marks each</th><th>Marks</th></tr></thead>
-          <tbody>
-            {numbered.map((s) => {
-              const each = [...new Set(s.qs.map((q) => q.marks))];
-              return (
-                <tr key={s.title}>
-                  <td>{s.title.replace(/^Section\s+/i, '')}</td>
-                  <td>{s.qs.length}</td>
-                  <td>{each.join(' / ')}</td>
-                  <td>{s.qs.reduce((x, q) => x + q.marks, 0)}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <h3>General Instructions :</h3>
+        <p>Read the following instructions very carefully and strictly follow them :</p>
+        <ol>{instructions.map((t, i) => <li key={i}><span>({roman(i)})</span><span><Rich text={t} /></span></li>)}</ol>
       </section>
 
-      {numbered.map((s) => {
-        const note = layout?.find((l) => l.title === s.title)?.note;
+      {sections.map((s) => {
+        const intro = arIntroFor(s.items);
         return (
           <section key={s.title} className="exam-section">
             <div className="exam-section-head">
-              <h3>{s.title.replace(/^Section\s+/i, 'Section – ')}</h3>
-              <p>{note ? `${note} ` : ''}({s.qs.length} question{s.qs.length === 1 ? '' : 's'}, {s.qs.reduce((x, q) => x + q.marks, 0)} marks)</p>
+              <h3>Section {s.letter}</h3>
+              <div><p><Rich text={s.note} /></p>{s.each != null && <span>{s.items.length}×{s.each}={s.marks}</span>}</div>
             </div>
             <ol className="exam-qs">
-              {s.items.map(({ q, n: num }) => (
-                <li key={q.id} className={q.marks >= 4 ? 'exam-q-long' : undefined}>
-                  <Body q={q} number={num} />
-                  {q.alternate && (<><div className="exam-or">OR</div><Body q={q.alternate} /></>)}
-                </li>
+              {s.items.map((item) => (
+                <li key={item.q.id}><Entry item={item} marks={s.each == null} arIntro={intro && intro.at === item.n ? intro.text : undefined} /></li>
               ))}
             </ol>
           </section>
         );
       })}
 
-      <p className="exam-end">— End of question paper —</p>
+      <p className="exam-end">*****</p>
       </>)}
 
       {showKey && (
@@ -187,7 +206,7 @@ export function ExamPaper({ title, eyebrow, durationMins, questions, layout, inc
             <p>For the teacher. Accept any other correct method and award marks accordingly.</p>
           </div>
           <ol className="exam-qs">
-            {numbered.flatMap((s) => s.items).map(({ q, n: num }) => (
+            {sections.flatMap((s) => s.items).map(({ q, n: num }) => (
               <li key={q.id}>
                 <div className="exam-row">
                   <span className="exam-qn">{num}.</span>

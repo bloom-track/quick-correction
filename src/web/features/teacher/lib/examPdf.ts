@@ -4,7 +4,7 @@
  * The paper is laid out by <ExamPaper> (offscreen, at the printed width), drawn
  * to a canvas with the browser's own renderer, then cut into pages at question boundaries so no question is
  * sliced through the middle unless it is longer than a page. Each page is
- * placed in a jsPDF document with its own "Page x of y" footer.
+ * placed in a jsPDF document with the paper code, "Page x of y" and P.T.O. at the foot.
  *
  * The pages are images, so the text in the PDF cannot be selected or searched.
  */
@@ -22,14 +22,21 @@ function pageSpans(el: HTMLElement, pxPerMm: number): [number, number][] {
   const tops = nodes.map((n) => n.getBoundingClientRect().top - root.top);
   const glue = nodes.map((n) => n.classList.contains('exam-section-head'));
   const total = root.height;
+  // Places a block taller than the page may be split without cutting through a line.
+  const cuts = Array.from(el.querySelectorAll<HTMLElement>('.exam-body, .exam-or, .exam-fig, .exam-text, .exam-opts li, .exam-parts li, .exam-ar-intro li, .exam-steps li'))
+    .map((n) => n.getBoundingClientRect().top - root.top).sort((a, b) => a - b);
   const spans: [number, number][] = [];
   let start = 0;
   for (let i = 0; i < nodes.length; i++) {
     let j = i;
     while (glue[j] && j + 1 < nodes.length) j++;     // a heading stays with the question after it
     const blockEnd = tops[j + 1] ?? total;
-    if (tops[i] > start + 1 && blockEnd - start > H) { spans.push([start, tops[i]]); start = tops[i]; }
-    while (blockEnd - start > H) { spans.push([start, start + H]); start += H; }
+    const newPage = nodes[i - 1]?.dataset.break === 'after';
+    if (tops[i] > start + 1 && (newPage || blockEnd - start > H)) { spans.push([start, tops[i]]); start = tops[i]; }
+    while (blockEnd - start > H) {
+      const cut = cuts.filter((t) => t > start + H * 0.4 && t <= start + H).pop() ?? start + H;
+      spans.push([start, cut]); start = cut;
+    }
     i = j;
   }
   if (total - start > 1) spans.push([start, total]);
@@ -120,7 +127,29 @@ async function rasterize(el: HTMLElement, from: number, to: number, scale: numbe
   return canvas;
 }
 
-export async function buildExamPdf(parts: HTMLElement[], onProgress?: (done: number, total: number) => void): Promise<Blob> {
+/**
+ * The drawn paper can sit a few pixels off the measured one, more the further
+ * down it goes. So a page break moves to the middle of the widest blank band
+ * near it in the drawing itself, which is the gap between two questions.
+ */
+async function blankNear(el: HTMLElement, y: number): Promise<number> {
+  const from = Math.max(0, y - 32), to = y + 32;
+  const canvas = await rasterize(el, from, to, 1);
+  const { data, width, height } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+  const runs: { mid: number; size: number }[] = [];
+  let size = 0;
+  for (let row = 0; row <= height; row++) {
+    let blank = row < height;
+    for (let x = 0; blank && x < width; x++) blank = data[(row * width + x) * 4] > 235;
+    if (blank) { size++; continue; }
+    if (size) runs.push({ mid: from + row - size / 2, size });
+    size = 0;
+  }
+  runs.sort((a, b) => b.size - a.size || Math.abs(a.mid - y) - Math.abs(b.mid - y));
+  return runs[0]?.mid ?? y;
+}
+
+export async function buildExamPdf(parts: HTMLElement[], code: string, onProgress?: (done: number, total: number) => void): Promise<Blob> {
   await document.fonts?.ready;
   const { jsPDF } = await import('jspdf');
   const pxPerMm = parts[0].getBoundingClientRect().width / CONTENT_W;
@@ -130,8 +159,16 @@ export async function buildExamPdf(parts: HTMLElement[], onProgress?: (done: num
   const totalPages = plan.reduce((n, p) => n + p.spans.length, 0);
 
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+  // The cover states how many pages the question paper itself has.
+  parts[0].querySelectorAll('.exam-pagecount').forEach((n) => { n.textContent = String(plan[0].spans.length); });
   // The first draw can use fallback fonts while the embedded ones decode; draw once and discard.
   await rasterize(plan[0].el, 0, 20, 1);
+  for (const { el, spans } of plan) {
+    for (let i = 1; i < spans.length; i++) {
+      const y = await blankNear(el, spans[i][0]);
+      spans[i - 1][1] = y; spans[i][0] = y;
+    }
+  }
   const SCALE = 2;
   let page = 0;
   for (const { el, spans } of plan) {
@@ -140,8 +177,12 @@ export async function buildExamPdf(parts: HTMLElement[], onProgress?: (done: num
       page++;
       const canvas = await rasterize(el, from, to, SCALE);
       doc.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', MARGIN.x, MARGIN.top, CONTENT_W, (to - from) / pxPerMm);
-      doc.setFont('times', 'normal'); doc.setFontSize(9); doc.setTextColor(90);
+      doc.setDrawColor(40); doc.setLineWidth(0.2); doc.setLineDashPattern([1, 1], 0);
+      doc.line(MARGIN.x, PAGE_H - 14, PAGE_W - MARGIN.x, PAGE_H - 14);
+      doc.setFont('times', 'normal'); doc.setFontSize(10); doc.setTextColor(20);
+      doc.text(code, MARGIN.x, PAGE_H - 9);
       doc.text(`Page ${page} of ${totalPages}`, PAGE_W / 2, PAGE_H - 9, { align: 'center' });
+      if (page < totalPages) { doc.setFont('times', 'italic'); doc.text('P.T.O.', PAGE_W - MARGIN.x, PAGE_H - 9, { align: 'right' }); }
       onProgress?.(page, totalPages);
       await new Promise((r) => setTimeout(r, 0));     // let the progress paint
     }

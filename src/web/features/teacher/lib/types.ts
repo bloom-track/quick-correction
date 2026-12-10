@@ -2,7 +2,13 @@
 
 export type SectionPlan = { title: string; type: 'mcq' | 'short' | 'long' | 'case'; count: number; marksEach: number; note: string };
 export type Pattern = { id: string; name: string; description: string | null; durationMins: number; totalMarks: number; sections: SectionPlan[] };
-export type Subject = { id: string; name: string; label: string; patterns: Pattern[]; chapters: { id: string; name: string }[] };
+export type Subject = {
+  id: string; name: string; label: string; patterns: Pattern[]; chapters: { id: string; name: string }[];
+  /** CBSE's marks per unit, when the board publishes them. */
+  units?: { name: string; marks: number; chapterIds: string[] }[] | null;
+  /** Has a Basic paper as well as a Standard one. */
+  basic?: boolean;
+};
 
 export type Question = {
   id: string; section: string; chapter: string; topic: string; type: string; complexity: string;
@@ -22,7 +28,7 @@ export type PaperRow = {
 
 export type Preview = {
   preview: true; title: string; pattern: string; durationMins: number; marks: number;
-  shortBy: number; missingQuestions: number; layout: LayoutSection[]; questions: Question[];
+  shortBy: number; missingQuestions: number; weightage?: 'cbse' | 'own' | null; arShort?: number; layout: LayoutSection[]; questions: Question[];
 };
 
 export type SubmissionStatus = 'assigned' | 'evaluating' | 'evaluated' | 'failed';
