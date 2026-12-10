@@ -13,6 +13,7 @@ import { SEO } from '@/shared/SEO';
 import { api } from '@/shared/api';
 import { CARD, IconChip, PageHeader } from '@/shared/ui';
 import { useLoad } from '../../lib/useLoad';
+import { PaperRules, DEFAULT_RULES, ownTotal, type Rules } from '../../components/PaperRules';
 import type { Subject, Preview } from '../../lib/types';
 
 function Step({ n, title, hint, right, children }: { n: number; title: string; hint?: string; right?: React.ReactNode; children: React.ReactNode }) {
@@ -47,11 +48,20 @@ export default function NewPaperPage() {
   const [previewError, setPreviewError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
+  const [rules, setRules] = React.useState<Rules>(DEFAULT_RULES);
+  const total = subject?.patterns.find((p) => p.id === patternId)?.totalMarks ?? 0;
 
   // Start with the first pattern and every chapter, as most tests are; again whenever the subject changes.
   React.useEffect(() => {
-    if (subject && !subject.patterns.some((p) => p.id === patternId)) { setPatternId(subject.patterns[0].id); setChapterIds(subject.chapters.map((c) => c.id)); }
+    if (subject && !subject.patterns.some((p) => p.id === patternId)) { setPatternId(subject.patterns[0].id); setChapterIds(subject.chapters.map((c) => c.id)); setRules(DEFAULT_RULES); }
   }, [subject, patternId]);
+
+  function pickPattern(id: string) {
+    setPatternId(id);
+    // Own chapter marks are for one paper's sections, so another pattern starts from the CBSE marks.
+    if (rules.own && id !== patternId) setRules({ ...rules, own: null });
+  }
+  const ownShort = !!rules.own && ownTotal(rules.own) !== total;
 
   function pickSubject(id: string) {
     setSubjectId(id);
@@ -59,13 +69,15 @@ export default function NewPaperPage() {
   }
 
   const body = React.useMemo(() => ({
-    patternId, chapterIds: chapterIds.length === subject?.chapters.length ? [] : chapterIds, variant,
-    ...(Number(marks) > 0 ? { targetMarks: Number(marks) } : {}),
-  }), [patternId, chapterIds, variant, marks, subject]);
+    patternId, variant, level: rules.level,
+    ...(rules.own
+      ? { chapterMarks: Object.fromEntries(Object.entries(rules.own).map(([id, v]) => [id, Number(v) || 0])) }
+      : { chapterIds: chapterIds.length === subject?.chapters.length ? [] : chapterIds, ...(Number(marks) > 0 ? { targetMarks: Number(marks) } : {}) }),
+  }), [patternId, chapterIds, variant, marks, subject, rules]);
 
   // Ask for a preview a moment after the last change.
   React.useEffect(() => {
-    if (!patternId || chapterIds.length === 0) { setPreview(null); return; }
+    if (!patternId || ownShort || (!rules.own && chapterIds.length === 0)) { setPreview(null); setBusy(false); return; }
     let live = true;
     setBusy(true);
     const t = setTimeout(async () => {
@@ -79,7 +91,7 @@ export default function NewPaperPage() {
       }
     }, 350);
     return () => { live = false; clearTimeout(t); };
-  }, [body, patternId, chapterIds.length]);
+  }, [body, patternId, chapterIds.length, ownShort, rules.own]);
 
   async function create() {
     if (saving || !preview) return;
@@ -131,7 +143,7 @@ export default function NewPaperPage() {
               {subject.patterns.map((p) => {
                 const on = p.id === patternId;
                 return (
-                  <button key={p.id} type="button" role="radio" aria-checked={on} onClick={() => setPatternId(p.id)}
+                  <button key={p.id} type="button" role="radio" aria-checked={on} onClick={() => pickPattern(p.id)}
                     className={`flex cursor-pointer items-start gap-3 rounded-2xl p-4 text-left ring-1 transition ${on ? 'bg-primary/5 ring-2 ring-primary' : 'ring-border hover:bg-muted/50'}`}>
                     <IconChip icon={p.sections.reduce((n, x) => n + x.count, 0) > 20 ? FileText : ClipboardList} tone={on ? 'blue' : 'purple'} />
                     <span className="min-w-0 flex-1">
@@ -145,8 +157,12 @@ export default function NewPaperPage() {
             </div>
           </Step>
 
-          <Step
-            n={2}
+          <Step n={2} title="How are the marks shared?" hint="Follow CBSE, or set marks for each chapter yourself.">
+            <PaperRules subject={subject} total={total} value={rules} onChange={setRules} onPaper={preview?.questions} />
+          </Step>
+
+          {!rules.own && <Step
+            n={3}
             title="Which chapters?"
             hint={allChapters ? 'All chapters are included. Tap to leave some out.' : `${chapterIds.length} of ${subject.chapters.length} chosen.`}
             right={<Button variant="ghost" size="sm" className="shrink-0" onClick={() => setChapterIds(allChapters ? [] : subject.chapters.map((c) => c.id))}>{allChapters ? 'Clear all' : 'Select all'}</Button>}
@@ -164,11 +180,11 @@ export default function NewPaperPage() {
               })}
             </div>
             {chapterIds.length === 0 && <p className="mt-3 text-sm text-destructive">Pick at least one chapter to see a preview.</p>}
-          </Step>
+          </Step>}
 
-          <Step n={3} title="Details" hint="Both are optional.">
+          <Step n={rules.own ? 3 : 4} title="Details" hint="Optional.">
             <div className="grid gap-5 sm:grid-cols-2">
-              <div className="space-y-2">
+              {!rules.own && <div className="space-y-2">
                 <label htmlFor="paper-marks" className="text-sm font-semibold">Total marks</label>
                 <div className="flex flex-wrap gap-1.5">
                   {[{ v: '', l: `Standard${pattern ? ` (${pattern.totalMarks})` : ''}` }, ...quickMarks.map((m) => ({ v: String(m), l: String(m) }))].map((o) => (
@@ -177,7 +193,7 @@ export default function NewPaperPage() {
                   ))}
                 </div>
                 <Input id="paper-marks" type="number" min={1} max={200} inputMode="numeric" value={marks} onChange={(e) => setMarks(e.target.value)} placeholder="Or type your own" />
-              </div>
+              </div>}
               <div className="space-y-2">
                 <label htmlFor="paper-title" className="text-sm font-semibold">Title</label>
                 <Input id="paper-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={preview?.title ?? 'Unit test'} />
@@ -193,7 +209,9 @@ export default function NewPaperPage() {
               <h2 className="text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">Your paper</h2>
               {busy && <Loader2 className="size-4 animate-spin text-muted-foreground" aria-label="Updating" />}
             </div>
-            {chapterIds.length === 0 ? (
+            {ownShort ? (
+              <p className="text-sm text-muted-foreground">Make the chapter marks add up to {total} to see the paper.</p>
+            ) : !rules.own && chapterIds.length === 0 ? (
               <p className="text-sm text-muted-foreground">Pick at least one chapter and your paper shows up here.</p>
             ) : previewError ? (
               <Alert variant="destructive"><AlertTriangle className="size-4" /><AlertDescription>{previewError}</AlertDescription></Alert>
@@ -212,6 +230,13 @@ export default function NewPaperPage() {
                     <li key={x.title} className="flex justify-between gap-2 py-1.5"><span className="truncate">{x.title}</span><span className="shrink-0 text-muted-foreground">{x.n} Q · {x.marks} m</span></li>
                   ))}
                 </ul>
+                {preview.weightage && <p className="mb-3 text-xs font-medium text-muted-foreground">{preview.weightage === 'own' ? 'Follows your chapter marks.' : 'Follows the CBSE unit marks.'}</p>}
+                {!!preview.arShort && (
+                  <Alert className="mb-4 border-amber-500/40 bg-amber-500/10">
+                    <AlertTriangle className="size-4" />
+                    <AlertDescription className="text-xs">{preview.arShort} assertion-reason question{preview.arShort === 1 ? ' is' : 's are'} missing: the bank has none approved to use for these chapters, so ordinary multiple choice is there instead.</AlertDescription>
+                  </Alert>
+                )}
                 {(preview.shortBy > 0 || preview.missingQuestions > 0) && (
                   <Alert className="mb-4 border-amber-500/40 bg-amber-500/10">
                     <AlertTriangle className="size-4" />

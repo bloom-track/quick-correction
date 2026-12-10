@@ -23,19 +23,19 @@ export const facultyService = {
     return { subjects, bank: { approved, drafts } };
   },
 
-  async preview(input: { patternId?: string; chapterIds?: string[]; variant?: number; targetMarks?: number; includeDrafts?: boolean }) {
+  async preview(input: { patternId?: string; chapterIds?: string[]; variant?: number; targetMarks?: number; includeDrafts?: boolean; chapterMarks?: Record<string, number>; level?: string }) {
     if (!input.patternId) throw error.badRequest('Pick a paper pattern');
     const targetMarks = input.targetMarks && input.targetMarks > 0 ? Math.min(Math.round(input.targetMarks), 200) : undefined;
     const gen = await generatePaper({
       patternId: input.patternId, chapterIds: input.chapterIds, variant: Math.max(0, Math.floor(Number(input.variant) || 0)),
-      targetMarks, includeDrafts: !!input.includeDrafts,
+      targetMarks, includeDrafts: !!input.includeDrafts, chapterMarks: input.chapterMarks, level: input.level,
     });
     const questions = await questionsByIds(gen.questionIds, { layout: gen.layout, withAnswers: true });
     return {
       title: gen.allChapters ? gen.patternName : `${gen.patternName} — ${gen.chapterNames.length === 1 ? gen.chapterNames[0] : `${gen.chapterNames.length} chapters`}`,
       pattern: gen.patternName, durationMins: gen.durationMins, marks: gen.marks, chapterNames: gen.chapterNames,
       shortBy: targetMarks && gen.marks < targetMarks ? targetMarks - gen.marks : 0,
-      missingQuestions: gen.missing, layout: gen.layout, questions,
+      missingQuestions: gen.missing, layout: gen.layout, questions, weightage: gen.weightage, arShort: gen.arShort,
       drafts: questions.filter((q) => q.draft || q.alternate?.draft).length,
     };
   },

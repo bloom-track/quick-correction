@@ -2,23 +2,25 @@
  * Faculty paper builder — `/faculty`.
  *
  * Choose the pattern (board paper, unit test) and chapters; the page sets a
- * paper in board format, shows it as it will print, and downloads it as a PDF
- * (the browser's "Save as PDF" on the print sheet) with or without the answer
- * key. Nothing is stored. Shuffle sets another paper from the same bank.
+ * paper, and "PDF / Word" shows it in board format and downloads it, with or
+ * without the answer key. Nothing is stored. Shuffle sets another paper from
+ * the same bank.
  */
 import * as React from 'react';
-import { Button, Input, FormField, Alert, AlertDescription, AlertTitle, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, toast } from '@bloomneo/uikit';
-import { Shuffle, Loader2, AlertTriangle, Check, Printer } from 'lucide-react';
+import { Button, Input, FormField, Alert, AlertDescription, AlertTitle, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@bloomneo/uikit';
+import { Shuffle, Loader2, AlertTriangle, Check, FileDown } from 'lucide-react';
 import { SEO } from '@/shared/SEO';
 import { api } from '@/shared/api';
 import { PaperSheet } from '@/features/teacher/components/PaperSheet';
+import { ExamPreview } from '@/features/teacher/components/ExamPreview';
 import { useLoad } from '@/features/teacher/lib/useLoad';
+import { PaperRules, DEFAULT_RULES, ownTotal, type Rules } from '@/features/teacher/components/PaperRules';
 import type { Subject, LayoutSection } from '@/features/teacher/lib/types';
 import type { Question } from '@/features/teacher/lib/types';
 
 type FacultyPreview = {
   title: string; pattern: string; durationMins: number; marks: number; chapterNames: string[];
-  shortBy: number; missingQuestions: number; drafts: number; layout: LayoutSection[]; questions: Question[];
+  shortBy: number; missingQuestions: number; drafts: number; weightage: 'cbse' | 'own' | null; arShort: number; layout: LayoutSection[]; questions: Question[];
 };
 type Setup = { subjects: Subject[]; bank: { approved: number; drafts: number } };
 
@@ -48,21 +50,32 @@ export default function FacultyBuilder() {
   const [paper, setPaper] = React.useState<FacultyPreview | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const [preview, setPreview] = React.useState(false);
+  const [rules, setRules] = React.useState<Rules>(DEFAULT_RULES);
+  const total = subject?.patterns.find((p) => p.id === patternId)?.totalMarks ?? 0;
+  const ownShort = !!rules.own && ownTotal(rules.own) !== total;
 
   React.useEffect(() => {
-    if (subject && !subject.patterns.some((p) => p.id === patternId)) { setPatternId(subject.patterns[0].id); setChapterIds(subject.chapters.map((c) => c.id)); }
+    if (subject && !subject.patterns.some((p) => p.id === patternId)) { setPatternId(subject.patterns[0].id); setChapterIds(subject.chapters.map((c) => c.id)); setRules(DEFAULT_RULES); }
   }, [subject, patternId]);
 
+  function pickPattern(id: string) {
+    setPatternId(id);
+    // Own chapter marks are for one paper's sections, so another pattern starts from the CBSE marks.
+    if (rules.own && id !== patternId) setRules({ ...rules, own: null });
+  }
+
   React.useEffect(() => {
-    if (!subject || !patternId || chapterIds.length === 0) { setPaper(null); return; }
+    if (!subject || !patternId || ownShort || (!rules.own && chapterIds.length === 0)) { setPaper(null); setBusy(false); return; }
     let live = true;
     setBusy(true);
     const t = setTimeout(async () => {
       try {
         const r = await api.post<{ paper: FacultyPreview }>('/api/faculty/preview', {
-          patternId, variant, includeDrafts,
-          chapterIds: chapterIds.length === subject.chapters.length ? [] : chapterIds,
-          ...(Number(marks) > 0 ? { targetMarks: Number(marks) } : {}),
+          patternId, variant, includeDrafts, level: rules.level,
+          ...(rules.own
+            ? { chapterMarks: Object.fromEntries(Object.entries(rules.own).map(([id, v]) => [id, Number(v) || 0])) }
+            : { chapterIds: chapterIds.length === subject.chapters.length ? [] : chapterIds, ...(Number(marks) > 0 ? { targetMarks: Number(marks) } : {}) }),
         });
         if (live) { setPaper(r.paper); setError(null); }
       } catch (err) {
@@ -70,7 +83,7 @@ export default function FacultyBuilder() {
       } finally { if (live) setBusy(false); }
     }, 350);
     return () => { live = false; clearTimeout(t); };
-  }, [subject, patternId, chapterIds, variant, includeDrafts, marks]);
+  }, [subject, patternId, chapterIds, variant, includeDrafts, marks, rules, ownShort]);
 
   if (setup.loading) return <div className="grid place-items-center py-20"><Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Loading" /></div>;
   if (setup.error || !subject || !setup.data) {
@@ -79,13 +92,8 @@ export default function FacultyBuilder() {
   const { bank } = setup.data;
   const allChapters = chapterIds.length === subject.chapters.length;
 
-  function download() {
-    const name = (paper?.title ?? 'paper').replace(/[^\w]+/g, '-');
-    const old = document.title;
-    document.title = `${name}${showAnswers ? '-with-answers' : ''}`;
-    toast.success('In the print window choose "Save as PDF" as the destination.');
-    setTimeout(() => { window.print(); document.title = old; }, 300);
-  }
+  const title = paper ? `${paper.pattern}${allChapters || rules.own ? '' : ` — ${paper.chapterNames.length === 1 ? paper.chapterNames[0] : `${paper.chapterNames.length} chapters`}`}` : '';
+  const eyebrow = subject.label.split(' › ').slice(1).join(' · ');
 
   return (
     <>
@@ -109,7 +117,7 @@ export default function FacultyBuilder() {
                 {subject.patterns.map((p) => {
                   const on = p.id === patternId;
                   return (
-                    <button key={p.id} type="button" role="radio" aria-checked={on} onClick={() => setPatternId(p.id)}
+                    <button key={p.id} type="button" role="radio" aria-checked={on} onClick={() => pickPattern(p.id)}
                       className={`rounded-xl border p-3 text-left transition ${on ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted/50'}`}>
                       <span className="flex items-center justify-between font-medium">{p.name}{on && <Check className="size-4 text-primary" />}</span>
                       <span className="block text-xs text-muted-foreground">{p.totalMarks} marks · {p.durationMins} min · {p.sections.reduce((n, s) => n + s.count, 0)} questions</span>
@@ -119,6 +127,10 @@ export default function FacultyBuilder() {
               </div>
             </section>
             <section>
+              <h2 className="mb-2 text-sm font-medium">Marks</h2>
+              <PaperRules subject={subject} total={total} value={rules} onChange={setRules} onPaper={paper?.questions} />
+            </section>
+            {!rules.own && <section>
               <div className="mb-2 flex items-center justify-between">
                 <h2 className="text-sm font-medium">Chapters <span className="text-muted-foreground">({chapterIds.length} of {subject.chapters.length})</span></h2>
                 <Button variant="link" size="sm" className="h-auto p-0" onClick={() => setChapterIds(allChapters ? [] : subject.chapters.map((c) => c.id))}>{allChapters ? 'Clear' : 'Select all'}</Button>
@@ -130,12 +142,12 @@ export default function FacultyBuilder() {
                     onClick={() => setChapterIds(on ? chapterIds.filter((x) => x !== c.id) : [...chapterIds, c.id])}>{c.name}</Button>;
                 })}
               </div>
-            </section>
-            <section className="grid gap-4 sm:grid-cols-2">
+            </section>}
+            {!rules.own && <section className="grid gap-4 sm:grid-cols-2">
               <FormField label="Total marks" helper="Optional. Leave blank for the pattern's own marks.">
                 <Input type="number" min={1} max={200} inputMode="numeric" value={marks} onChange={(e) => setMarks(e.target.value)} placeholder="e.g. 40" />
               </FormField>
-            </section>
+            </section>}
             <section className="space-y-2 text-sm">
               <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={includeDrafts} onChange={(e) => setIncludeDrafts(e.target.checked)} />
                 <span>Include new draft questions <span className="text-muted-foreground">({bank.drafts.toLocaleString()} AI-written drafts not yet approved, marked "Draft" on the page, never printed as such). Off uses only the {bank.approved.toLocaleString()} approved questions.</span></span></label>
@@ -145,21 +157,28 @@ export default function FacultyBuilder() {
           <aside className="lg:sticky lg:top-20 lg:self-start">
             <div className="rounded-xl border border-border bg-card p-4">
               <div className="mb-3 flex items-center justify-between"><h2 className="text-sm font-medium">This paper</h2>{busy && <Loader2 className="size-4 animate-spin text-muted-foreground" aria-label="Updating" />}</div>
-              {chapterIds.length === 0 ? <p className="text-sm text-muted-foreground">Pick at least one chapter.</p>
+              {ownShort ? <p className="text-sm text-muted-foreground">Make the chapter marks add up to {total}.</p>
+                : !rules.own && chapterIds.length === 0 ? <p className="text-sm text-muted-foreground">Pick at least one chapter.</p>
                 : error ? <Alert variant="destructive"><AlertTriangle className="size-4" /><AlertDescription>{error}</AlertDescription></Alert>
                 : !paper ? <p className="text-sm text-muted-foreground">Setting the paper…</p> : (
                   <>
                     <p className="font-semibold">{paper.title}</p>
                     <p className="mb-3 text-sm text-muted-foreground"><strong className="text-foreground">{paper.marks}</strong> marks · <strong className="text-foreground">{paper.questions.length}</strong> questions · {paper.durationMins} min{paper.drafts > 0 && ` · ${paper.drafts} draft`}</p>
+                    {paper.weightage && <p className="mb-3 text-xs text-muted-foreground">{paper.weightage === 'own' ? 'Follows your chapter marks.' : 'Follows the CBSE unit marks.'}</p>}
+                    {paper.arShort > 0 && (
+                      <Alert className="mb-3 border-amber-500/40 bg-amber-500/10"><AlertTriangle className="size-4" /><AlertDescription className="text-xs">
+                        {paper.arShort} assertion-reason question{paper.arShort === 1 ? ' is' : 's are'} missing: the bank has none to use for these chapters, so ordinary multiple choice is there instead.
+                      </AlertDescription></Alert>
+                    )}
                     {(paper.shortBy > 0 || paper.missingQuestions > 0) && (
                       <Alert className="mb-3 border-amber-500/40 bg-amber-500/10"><AlertTriangle className="size-4" /><AlertDescription className="text-xs">
                         {paper.shortBy > 0 ? `The bank has ${paper.shortBy} marks fewer than the ${marks} asked for on these chapters.` : `The bank is short by ${paper.missingQuestions} question${paper.missingQuestions === 1 ? '' : 's'} for this pattern on these chapters. Add chapters${includeDrafts ? '' : ' or include drafts'}.`}
                       </AlertDescription></Alert>
                     )}
-                    <label className="mb-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={showAnswers} onChange={(e) => setShowAnswers(e.target.checked)} /> Answer key (shown and downloaded)</label>
+                    <label className="mb-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={showAnswers} onChange={(e) => setShowAnswers(e.target.checked)} /> Show answer key</label>
                     <div className="flex gap-2">
                       <Button variant="outline" onClick={() => setVariant((v) => v + 1)} disabled={busy}><Shuffle className="size-4" /> Shuffle</Button>
-                      <Button className="flex-1" onClick={download} disabled={busy}><Printer className="size-4" /> Download PDF</Button>
+                      <Button className="flex-1" onClick={() => setPreview(true)} disabled={busy}><FileDown className="size-4" /> PDF / Word</Button>
                     </div>
                   </>
                 )}
@@ -170,9 +189,12 @@ export default function FacultyBuilder() {
       </div>
 
       {paper && (
-        <PaperSheet title={`${paper.pattern}${allChapters ? '' : ` — ${paper.chapterNames.length === 1 ? paper.chapterNames[0] : `${paper.chapterNames.length} chapters`}`}`}
-          eyebrow={subject.label.split(' › ').slice(1).join(' · ')} durationMins={paper.durationMins} questions={paper.questions} layout={paper.layout}
-          instructions={instructionsFor(paper)} showAnswers={showAnswers} answersInPrint={showAnswers} />
+        <PaperSheet title={title} eyebrow={eyebrow} durationMins={paper.durationMins} questions={paper.questions} layout={paper.layout}
+          instructions={instructionsFor(paper)} showAnswers={showAnswers} />
+      )}
+      {preview && paper && (
+        <ExamPreview title={title} pattern={paper.pattern} eyebrow={eyebrow} durationMins={paper.durationMins} questions={paper.questions} layout={paper.layout}
+          allowAnswers onClose={() => setPreview(false)} />
       )}
     </>
   );

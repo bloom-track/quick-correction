@@ -4,24 +4,27 @@
  *
  * Maths goes LaTeX → MathML (KaTeX) → Word's OMML (mathml2omml). The document
  * itself is written directly as WordprocessingML and zipped here, so no
- * other library is needed. Layout follows the PDF: header, instructions,
- * section banners, numbered questions with marks at the right margin, options
- * in columns, a centred OR, and an optional marking scheme on new pages.
+ * other library is needed. The layout and wording follow the PDF (see
+ * lib/boardFormat): cover, instructions, sections, assertion-reason codes, case
+ * studies, (a) OR (b), and an optional marking scheme on new pages.
  */
 import katex from 'katex';
 import { mml2omml } from 'mathml2omml';
 import { splitMath } from '@/shared/MathText';
-import { columns, duration, label, paperPlan } from '../components/ExamPaper';
+import { columns, duration, label } from '../components/ExamPaper';
+import { AR_CODES, arIntroFor, assertionReason, boardPaper, roman, type Item } from './boardFormat';
 import type { LayoutSection, Question } from './types';
 
 type Q = Omit<Question, 'section' | 'alternate'>;
 export type DocxInput = {
-  title: string; eyebrow?: string; durationMins: number;
+  title: string; pattern?: string; eyebrow?: string; durationMins: number;
   questions: Question[]; layout?: LayoutSection[] | null; includeAnswers?: boolean;
 };
 
 const TEXT_W = 10318;            // A4 less 14 mm side margins, in twips
 const IND = 567;                 // 1 cm: question-number column
+/** A4 with its margins and footer; every Word section repeats it. */
+const SECTION = '<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="850" w:right="794" w:bottom="964" w:left="794" w:header="500" w:footer="450" w:gutter="0"/></w:sectPr>';
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /* ── maths ─────────────────────────────────────────────────────────────── */
@@ -69,6 +72,8 @@ type POpts = {
   jc?: 'center' | 'right'; left?: number; hanging?: number; before?: number; after?: number;
   tabs?: { pos: number; val?: 'right' | 'left'; leader?: 'underscore' }[];
   keepNext?: boolean; keepLines?: boolean; pageBreakBefore?: boolean; borders?: ('top' | 'bottom' | 'doubleBottom')[];
+  /** This paragraph is the last of its Word section. */
+  endsSection?: boolean;
 };
 function para(content: string, o: POpts = {}) {
   const b = (o.borders ?? []).map((k) =>
@@ -81,15 +86,18 @@ function para(content: string, o: POpts = {}) {
     (o.tabs ? `<w:tabs>${o.tabs.map((t) => `<w:tab w:val="${t.val ?? 'left'}"${t.leader ? ` w:leader="${t.leader}"` : ''} w:pos="${t.pos}"/>`).join('')}</w:tabs>` : '') +
     `<w:spacing w:before="${o.before ?? 0}" w:after="${o.after ?? 60}"/>` +
     (o.left != null || o.hanging != null ? `<w:ind w:left="${o.left ?? 0}"${o.hanging ? ` w:hanging="${o.hanging}"` : ''}/>` : '') +
-    (o.jc ? `<w:jc w:val="${o.jc}"/>` : '');
+    (o.jc ? `<w:jc w:val="${o.jc}"/>` : '') +
+    (o.endsSection ? SECTION : '');
   return `<w:p><w:pPr>${ppr}</w:pPr>${content}</w:p>`;
 }
 const tab = '<w:r><w:tab/></w:r>';
 const bold = (t: string, f: Fmt = {}) => textRun(t, { ...f, b: true });
-const marksRun = (n: number) => `${tab}${bold(`[${n}]`)}`;
+const marksRun = (n: number) => `${tab}${textRun(String(n), { i: true })}`;
+/** **bold** inside a line of the paper's own wording. */
+const rich = (t: string, f: Fmt = {}) => t.split('**').map((p, i) => textRun(p, i % 2 ? { ...f, b: true } : f)).join('');
 
-function table(rows: string[][], widths: number[], opts: { borders?: boolean; indent?: number; center?: boolean } = {}) {
-  const line = opts.borders ? 'single' : 'nil';
+function table(rows: string[][], widths: number[], opts: { borders?: boolean; dashed?: boolean; indent?: number; center?: boolean } = {}) {
+  const line = opts.dashed ? 'dashed' : opts.borders ? 'single' : 'nil';
   const bd = (k: string) => `<w:${k} w:val="${line}" w:sz="4" w:space="0" w:color="111111"/>`;
   return `<w:tbl><w:tblPr><w:tblW w:w="${widths.reduce((a, b) => a + b, 0)}" w:type="dxa"/>` +
     (opts.center ? '<w:jc w:val="center"/>' : opts.indent ? `<w:tblInd w:w="${opts.indent}" w:type="dxa"/>` : '') +
@@ -138,33 +146,57 @@ async function figure(q: Q, ctx: Ctx): Promise<string> {
 
 /* ── the paper ─────────────────────────────────────────────────────────── */
 
-async function body(q: Q, number: number | undefined, ctx: Ctx): Promise<string> {
+async function body(q: Q, number: number | undefined, choice: 'a' | 'b' | undefined, marks: boolean, ctx: Ctx): Promise<string> {
   const out: string[] = [];
   const num = number != null ? `${number}.` : '';
-  out.push(para(
-    `${bold(num)}${tab}${runs(q.text)}${marksRun(q.marks)}`,
-    { left: IND, hanging: IND, tabs: [{ pos: TEXT_W, val: 'right' }], keepNext: !!(q.options || q.parts), before: 120 }));
+  const lead = `${bold(num)}${tab}${choice ? `${textRun(`(${choice})`)}${tab}` : ''}`;
+  const inner = choice ? IND * 2 : IND;
+  const ar = assertionReason(q);
+  if (ar) {
+    const head = 1800;
+    const line = (start: string, name: string, text: string) => para(`${start}${textRun(name, { i: true })}${tab}${runs(text)}`,
+      { left: inner + head, hanging: inner + head, tabs: [...(choice ? [{ pos: IND }] : []), { pos: inner }, { pos: inner + head }], after: 60, keepNext: true });
+    out.push(line(lead, 'Assertion (A) :', ar.assertion));
+    out.push(line(tab, 'Reason (R) :', ar.reason));
+    out.push(await figure(q, ctx));
+    return out.join('');
+  }
+  out.push(para(`${lead}${runs(q.text)}${marks && !q.parts ? marksRun(q.marks) : ''}`,
+    { left: inner, hanging: inner, tabs: [...(choice ? [{ pos: IND }] : []), { pos: inner }, { pos: TEXT_W, val: 'right' }], keepNext: !!(q.options || q.parts), before: 120 }));
   out.push(await figure(q, ctx));
   if (q.options) {
-    const cols = { c4: 4, c2: 2, c1: 1 }[columns(q.options)];
-    const w = Math.floor((TEXT_W - IND) / cols);
-    const cells = q.options.map((o, i) => para(`${bold(`(${String.fromCharCode(65 + i)})`)}${tab}${runs(String(o))}`, { left: 454, hanging: 454, after: 20, keepLines: true, tabs: [{ pos: 454 }] }));
+    const cols = columns(q.options) === 'c1' ? 1 : 2;
+    const w = Math.floor((TEXT_W - inner) / cols);
+    const cells = q.options.map((o, i) => para(`${textRun(`(${String.fromCharCode(65 + i)})`)}${tab}${runs(String(o))}`, { left: 567, hanging: 567, after: 40, keepLines: true, tabs: [{ pos: 567 }] }));
     const rows: string[][] = [];
     for (let i = 0; i < cells.length; i += cols) {
       const row = cells.slice(i, i + cols);
       while (row.length < cols) row.push(para('', { after: 0 }));
       rows.push(row);
     }
-    out.push(table(rows, Array(cols).fill(w), { indent: IND }));
+    out.push(table(rows, Array(cols).fill(w), { indent: inner }));
   }
-  for (const p of q.parts ?? []) {
-    out.push(para(`${textRun(label(p.label))}${tab}${runs(p.text)}${marksRun(p.marks)}`,
-      { left: IND * 2, hanging: IND, tabs: [{ pos: TEXT_W, val: 'right' }], after: 40 }));
+  for (const [i, p] of (q.parts ?? []).entries()) {
+    out.push(para(`${textRun(`(${roman(i)})`)}${tab}${runs(p.text)}${marksRun(p.marks)}`,
+      { left: inner + IND, hanging: IND, tabs: [{ pos: TEXT_W, val: 'right' }], after: 60 }));
   }
   return out.join('');
 }
 
-const orLine = (indent = IND) => para(bold('— OR —'), { jc: 'center', before: 80, after: 80, left: indent, keepNext: true });
+const orLine = (indent = IND) => para(bold('OR'), { jc: 'center', before: 80, after: 80, left: indent, keepNext: true });
+
+/** One numbered question with its headings and its OR alternative. */
+async function entry({ q, n, caseNo }: Item, marks: boolean, arIntro: string | null, ctx: Ctx): Promise<string> {
+  const out: string[] = [];
+  if (arIntro) {
+    out.push(para(rich(arIntro, { i: true }), { before: 120, after: 80, keepNext: true }));
+    AR_CODES.forEach((c, i) => out.push(para(`${textRun(`(${String.fromCharCode(65 + i)})`)}${tab}${rich(c)}`, { left: IND * 2, hanging: IND, tabs: [{ pos: IND * 2 }], after: 40, keepNext: true })));
+  }
+  if (caseNo != null) out.push(para(bold(`Case Study – ${caseNo}`), { jc: 'center', before: 120, after: 60, keepNext: true }));
+  out.push(await body(q, n, q.alternate ? 'a' : undefined, marks, ctx));
+  if (q.alternate) { out.push(orLine()); out.push(await body(q.alternate, undefined, 'b', marks, ctx)); }
+  return out.join('');
+}
 
 function answer(q: Q): string {
   const out: string[] = [];
@@ -187,53 +219,61 @@ export async function downloadExamDocx(input: DocxInput): Promise<void> {
 }
 
 export async function buildExamDocx(input: DocxInput): Promise<Blob> {
-  const { total, numbered, instructions } = paperPlan(input.questions);
+  const { total, sections, instructions, code, subject, className, board } = boardPaper(input);
   const ctx: Ctx = { media: [], rels: [] };
   const out: string[] = [];
 
-  // Header
-  if (input.eyebrow) out.push(para(bold(input.eyebrow.toUpperCase(), { sz: 19 }), { jc: 'center', after: 40 }));
-  out.push(para(bold(input.title, { sz: 34 }), { jc: 'center', after: 100 }));
-  out.push(para(`${bold(`Time allowed: ${duration(input.durationMins)}`)}${tab}${bold(`Maximum marks: ${total}`)}`, { tabs: [{ pos: TEXT_W, val: 'right' }], after: 160 }));
-  out.push(para(
-    `${textRun('Name')}<w:r><w:tab/></w:r>${textRun('  Roll no.')}<w:r><w:tab/></w:r>${textRun('  Date')}<w:r><w:tab/></w:r>`,
-    { tabs: [{ pos: 4700, leader: 'underscore' }, { pos: 7500, leader: 'underscore' }, { pos: TEXT_W, leader: 'underscore' }], borders: ['doubleBottom'], after: 160 }));
+  // Cover
+  out.push(para(`${bold('Series : PRACTICE', { sz: 32 })}${tab}${bold('SET – 1', { sz: 32 })}`, { tabs: [{ pos: TEXT_W, val: 'right' }], after: 200 }));
+  out.push(para(`${tab}${bold('Q.P. Code  ')}${bold(code, { sz: 36 })}`, { tabs: [{ pos: TEXT_W, val: 'right' }], after: 80 }));
+  out.push(para(bold('Roll No.'), { after: 60, keepNext: true }));
+  out.push(table([Array.from({ length: 8 }, () => para('', { before: 80, after: 80 }))], Array(8).fill(510), { borders: true }));
+  out.push(para('', { after: 40 }));
+  out.push(table([[para(textRun('Candidates must write the Q.P. Code on the title page of the answer-book.', { sz: 18 }), { after: 0 })]], [TEXT_W], { borders: true }));
+  out.push(para('', { after: 40 }));
+  const note = (no: string, content: string) => para(`${textRun(no)}${tab}${content}`, { left: 624, hanging: 624, tabs: [{ pos: 624 }], after: 80 });
+  const pages = '<w:fldSimple w:instr=" SECTIONPAGES "><w:r><w:rPr><w:b/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>';
+  out.push(table([[[
+    para(bold('NOTE :'), { after: 60 }),
+    note('(I)', `${textRun('Please check that this question paper contains ')}${pages}${textRun(' printed pages.')}`),
+    note('(II)', textRun('Q.P. Code given on the right hand side of the question paper should be written on the title page of the answer-book by the candidate.')),
+    note('(III)', rich(`Please check that this question paper contains **${input.questions.length}** questions.`)),
+    note('(IV)', bold('Please write down the Serial Number of the question in the answer-book before attempting it.')),
+    ...(board ? [note('(V)', textRun('15 minutes have been allotted to read this question paper. Students will not write any answer in the answer-book during this period.'))] : []),
+  ].join('')]], [TEXT_W], { dashed: true }));
+  out.push(para(bold(subject.toUpperCase(), { sz: 32 }), { jc: 'center', before: 360, after: 40 }));
+  out.push(para(textRun([className, input.title].filter(Boolean).join(' · '), { sz: 20 }), { jc: 'center', after: 240 }));
+  out.push(para(`${textRun('Time allowed : ', { i: true })}${bold(duration(input.durationMins), { i: true })}${tab}${textRun('Maximum Marks : ', { i: true })}${bold(String(total), { i: true })}`,
+    { tabs: [{ pos: TEXT_W, val: 'right' }], after: 160, borders: ['bottom'] }));
 
-  // General instructions
-  out.push(para(bold('GENERAL INSTRUCTIONS', { sz: 21 }), { before: 80, after: 60, keepNext: true }));
-  instructions.forEach((t, i) => out.push(para(`${textRun(`${i + 1}.`)}${tab}${textRun(t, { sz: 20 })}`, { left: 454, hanging: 454, after: 30, tabs: [{ pos: 454 }] })));
-  const rows = [['Section', 'Questions', 'Marks each', 'Marks'].map((h) => para(bold(h, { sz: 19 }), { jc: 'center', after: 0 }))];
-  for (const s of numbered) {
-    const each = [...new Set(s.qs.map((q) => q.marks))].join(' / ');
-    rows.push([s.title.replace(/^Section\s+/i, ''), String(s.qs.length), each, String(s.qs.reduce((x, q) => x + q.marks, 0))].map((c) => para(textRun(c, { sz: 19 }), { jc: 'center', after: 0 })));
-  }
-  out.push(table(rows, [1400, 1500, 1600, 1200], { borders: true, indent: 454 }));
-  out.push(para('', { after: 60 }));
+  // General instructions, on a new page after the cover of a full paper
+  out.push(para(bold('General Instructions :', { i: true, sz: 22 }), { before: 120, after: 80, keepNext: true, pageBreakBefore: board }));
+  out.push(para(textRun('Read the following instructions very carefully and strictly follow them :', { i: true }), { after: 80 }));
+  instructions.forEach((t, i) => out.push(para(`${textRun(`(${roman(i)})`, { i: true })}${tab}${rich(t, { i: true })}`, { left: 624, hanging: 624, after: 60, tabs: [{ pos: 624 }] })));
 
   // Sections
-  for (const s of numbered) {
-    const note = input.layout?.find((l) => l.title === s.title)?.note;
-    out.push(para(bold(s.title.replace(/^Section\s+/i, 'Section – ').toUpperCase(), { sz: 24 }), { jc: 'center', before: 200, after: 40, borders: ['top', 'bottom'], keepNext: true }));
-    out.push(para(textRun(`${note ? `${note} ` : ''}(${s.qs.length} question${s.qs.length === 1 ? '' : 's'}, ${s.qs.reduce((x, q) => x + q.marks, 0)} marks)`, { i: true, sz: 19, color: '555555' }), { jc: 'center', after: 100, keepNext: true }));
-    for (const { q, n } of s.items) {
-      out.push(await body(q, n, ctx));
-      if (q.alternate) { out.push(orLine()); out.push(await body(q.alternate, undefined, ctx)); }
-    }
+  for (const s of sections) {
+    out.push(para(bold(s.heading.toUpperCase(), { sz: 23 }), { jc: 'center', before: 240, after: 100, keepNext: true }));
+    out.push(para(`${rich(s.note, { i: true })}${s.each != null ? `${tab}${textRun(`${s.items.length}×${s.each}=${s.marks}`, { i: true })}` : ''}`,
+      { tabs: [{ pos: TEXT_W, val: 'right' }], after: 160, keepNext: true }));
+    const intro = arIntroFor(s.items);
+    for (const item of s.items) out.push(await entry(item, s.each == null, intro && intro.at === item.n ? intro.text : null, ctx));
   }
-  out.push(para(bold('— End of question paper —'), { jc: 'center', before: 300 }));
+  // The marking scheme is a Word section of its own, so the cover counts only the paper's pages.
+  out.push(para(bold('*****'), { jc: 'center', before: 300, endsSection: !!input.includeAnswers }));
 
   // Marking scheme
   if (input.includeAnswers) {
-    out.push(para(bold('MARKING SCHEME', { sz: 24 }), { jc: 'center', pageBreakBefore: true, after: 40, borders: ['top', 'bottom'] }));
+    out.push(para(bold('MARKING SCHEME', { sz: 24 }), { jc: 'center', after: 40, borders: ['top', 'bottom'] }));
     out.push(para(textRun('For the teacher. Accept any other correct method and award marks accordingly.', { i: true, sz: 19, color: '555555' }), { jc: 'center', after: 120 }));
-    for (const { q, n } of numbered.flatMap((s) => s.items)) {
-      out.push(para(`${bold(`${n}.`)}${tab}${bold(`[${q.marks}]`)}`, { tabs: [{ pos: TEXT_W, val: 'right' }], before: 100, after: 20, keepNext: true }));
+    for (const { q, n } of sections.flatMap((s) => s.items)) {
+      out.push(para(`${bold(`${n}.`)}${tab}${bold(String(q.marks))}`, { tabs: [{ pos: TEXT_W, val: 'right' }], before: 100, after: 20, keepNext: true }));
       out.push(answer(q));
       if (q.alternate) { out.push(orLine(0)); out.push(answer(q.alternate)); }
     }
   }
 
-  return zip(parts(out.join(''), ctx));
+  return zip(parts(out.join(''), code, ctx));
 }
 
 /* ── package ───────────────────────────────────────────────────────────── */
@@ -247,7 +287,7 @@ const NS =
   'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
 const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 
-function parts(bodyXml: string, ctx: Ctx): { name: string; data: Uint8Array }[] {
+function parts(bodyXml: string, code: string, ctx: Ctx): { name: string; data: Uint8Array }[] {
   const enc = new TextEncoder();
   const f = (name: string, xml: string) => ({ name, data: enc.encode(XML + xml) });
   return [
@@ -263,11 +303,11 @@ function parts(bodyXml: string, ctx: Ctx): { name: string; data: Uint8Array }[] 
       '<Relationship Id="rIdFooter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>' +
       `${ctx.rels.join('')}</Relationships>`),
     f('word/styles.xml',
-      `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman" w:eastAsia="Times New Roman"/><w:sz w:val="21"/><w:szCs w:val="21"/><w:lang w:val="en-IN"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="60" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style></w:styles>`),
+      `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Century Schoolbook" w:hAnsi="Century Schoolbook" w:cs="Century Schoolbook" w:eastAsia="Century Schoolbook"/><w:sz w:val="21"/><w:szCs w:val="21"/><w:lang w:val="en-IN"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="60" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style></w:styles>`),
     f('word/footer1.xml',
-      `<w:ftr ${NS}><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">Page </w:t></w:r><w:fldSimple w:instr=" PAGE "><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve"> of </w:t></w:r><w:fldSimple w:instr=" NUMPAGES "><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple></w:p></w:ftr>`),
+      `<w:ftr ${NS}><w:p><w:pPr><w:tabs><w:tab w:val="center" w:pos="${Math.floor(TEXT_W / 2)}"/></w:tabs></w:pPr><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${esc(code)}</w:t><w:tab/><w:t xml:space="preserve">Page </w:t></w:r><w:fldSimple w:instr=" PAGE "><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve"> of </w:t></w:r><w:fldSimple w:instr=" NUMPAGES "><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple></w:p></w:ftr>`),
     f('word/document.xml',
-      `<w:document ${NS}><w:body>${bodyXml}<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="850" w:right="794" w:bottom="964" w:left="794" w:header="500" w:footer="450" w:gutter="0"/></w:sectPr></w:body></w:document>`),
+      `<w:document ${NS}><w:body>${bodyXml}${SECTION}</w:body></w:document>`),
     ...ctx.media.map((m) => ({ name: `word/media/${m.name}`, data: m.data })),
   ];
 }

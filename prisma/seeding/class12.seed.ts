@@ -37,7 +37,7 @@ async function main() {
       { title: 'Section B', type: 'short', count: 5, marksEach: 2, note: 'Very short answer questions of 2 marks each.', choices: 2 },
       { title: 'Section C', type: 'short', count: 6, marksEach: 3, note: 'Short answer questions of 3 marks each.', choices: 2 },
       { title: 'Section D', type: 'long', count: 4, marksEach: 5, note: 'Long answer questions of 5 marks each.', choices: 2 },
-      { title: 'Section E', type: 'case', count: 3, marksEach: 4, note: 'Case-study based questions of 4 marks each.' },
+      { title: 'Section E', type: 'case', count: 3, marksEach: 4, note: 'Case-study based questions of 4 marks each.', choices: 1 },
     ] },
     { name: 'Unit test', description: 'A third of the board layout, for one or a few chapters.', durationMins: 60, sections: [
       { title: 'Section A', type: 'mcq', count: 7, marksEach: 1, note: 'Multiple choice and assertion–reason questions of 1 mark each.' },
@@ -52,6 +52,13 @@ async function main() {
     if (await db.paperPattern.findFirst({ where: { subjectId: subject.id, name: l.name } })) continue;
     await db.paperPattern.create({ data: { subjectId: subject.id, position, ...l } });
     layouts++;
+  }
+
+  // An older database already has the board pattern, without the case study choice.
+  for (const p of await db.paperPattern.findMany({ where: { subjectId: subject.id, name: 'Board paper' } })) {
+    const sections = p.sections as any[];
+    if (!sections.some((s) => s.type === 'case' && s.choices === undefined)) continue;
+    await db.paperPattern.update({ where: { id: p.id }, data: { sections: sections.map((s) => (s.type === 'case' && s.choices === undefined ? { ...s, choices: 1 } : s)) } });
   }
 
   let board = 0;

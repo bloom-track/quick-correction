@@ -75,12 +75,13 @@ async function main() {
     board++;
   }
 
-  // Board layouts offer a choice in B, C and D (2 each); a unit test in D only.
+  // Board layouts offer a choice in B, C and D (2 each) and E (1); a unit test in D only.
   for (const p of await db.paperPattern.findMany({ where: { subjectId: subject.id } })) {
     const board = /board/i.test(p.name);
     const sections = (p.sections as any[]).map((s) => {
       if (s.choices !== undefined) return s;
       if (board && ['short', 'long'].includes(s.type)) return { ...s, choices: 2 };
+      if (board && s.type === 'case') return { ...s, choices: 1 };
       if (!board && s.type === 'long') return { ...s, choices: 1 };
       return s;
     });
