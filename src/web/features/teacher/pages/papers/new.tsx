@@ -15,6 +15,7 @@ import { CARD, IconChip, PageHeader } from '@/shared/ui';
 import { useLoad } from '../../lib/useLoad';
 import { PaperRules, DEFAULT_RULES, ownTotal, type Rules } from '../../components/PaperRules';
 import type { Subject, Preview } from '../../lib/types';
+import { levelsLine } from '../../lib/types';
 
 function Step({ n, title, hint, right, children }: { n: number; title: string; hint?: string; right?: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -230,11 +231,18 @@ export default function NewPaperPage() {
                     <li key={x.title} className="flex justify-between gap-2 py-1.5"><span className="truncate">{x.title}</span><span className="shrink-0 text-muted-foreground">{x.n} Q · {x.marks} m</span></li>
                   ))}
                 </ul>
+                {preview.levels && <p className="mb-3 text-xs font-medium text-muted-foreground">{levelsLine(preview.levels, preview.levelTarget)}</p>}
                 {preview.weightage && <p className="mb-3 text-xs font-medium text-muted-foreground">{preview.weightage === 'own' ? 'Follows your chapter marks.' : 'Follows the CBSE unit marks.'}</p>}
                 {!!preview.arShort && (
                   <Alert className="mb-4 border-amber-500/40 bg-amber-500/10">
                     <AlertTriangle className="size-4" />
                     <AlertDescription className="text-xs">{preview.arShort} assertion-reason question{preview.arShort === 1 ? ' is' : 's are'} missing: the bank has none approved to use for these chapters, so ordinary multiple choice is there instead.</AlertDescription>
+                  </Alert>
+                )}
+                {!!preview.repeated && (
+                  <Alert className="mb-4 border-amber-500/40 bg-amber-500/10">
+                    <AlertTriangle className="size-4" />
+                    <AlertDescription className="text-xs">{preview.repeated} question{preview.repeated === 1 ? ' repeats' : 's repeat'} from your earlier papers ({preview.repeatedIn?.join(', ')}): there are not enough unused ones for these chapters.</AlertDescription>
                   </Alert>
                 )}
                 {(preview.shortBy > 0 || preview.missingQuestions > 0) && (

@@ -17,12 +17,27 @@ import { useLoad } from '@/features/teacher/lib/useLoad';
 import { PaperRules, DEFAULT_RULES, ownTotal, type Rules } from '@/features/teacher/components/PaperRules';
 import type { Subject, LayoutSection } from '@/features/teacher/lib/types';
 import type { Question } from '@/features/teacher/lib/types';
+import { levelsLine, type Levels } from '@/features/teacher/lib/types';
 
 type FacultyPreview = {
   title: string; pattern: string; durationMins: number; marks: number; chapterNames: string[];
-  shortBy: number; missingQuestions: number; drafts: number; weightage: 'cbse' | 'own' | null; arShort: number; layout: LayoutSection[]; questions: Question[];
+  shortBy: number; missingQuestions: number; drafts: number; weightage: 'cbse' | 'own' | null; arShort: number; repeated: number; repeatedIn: string[]; levels: Levels; levelTarget: Levels | null; layout: LayoutSection[]; questions: Question[];
 };
 type Setup = { subjects: Subject[]; bank: { approved: number; drafts: number } };
+
+/** Questions of the papers downloaded on this computer, latest first, so new ones don't repeat them. */
+const MADE_KEY = 'qc.faculty.madePapers';
+function madePapers(): string[][] {
+  try {
+    const v = JSON.parse(localStorage.getItem(MADE_KEY) ?? '[]');
+    return Array.isArray(v) ? v : [];
+  } catch { return []; }
+}
+function rememberPaper(p: FacultyPreview) {
+  const ids = p.layout.flatMap((s) => [...s.questionIds, ...Object.values(s.alternates ?? {})]);
+  const rest = madePapers().filter((x) => JSON.stringify(x) !== JSON.stringify(ids));
+  try { localStorage.setItem(MADE_KEY, JSON.stringify([ids, ...rest].slice(0, 30))); } catch { /* storage full or blocked: only the memory is lost */ }
+}
 
 /** The paper's general instructions, written from the sections actually on it. */
 function instructionsFor(p: FacultyPreview): string[] {
@@ -72,7 +87,7 @@ export default function FacultyBuilder() {
     const t = setTimeout(async () => {
       try {
         const r = await api.post<{ paper: FacultyPreview }>('/api/faculty/preview', {
-          patternId, variant, includeDrafts, level: rules.level,
+          patternId, variant, includeDrafts, level: rules.level, earlier: madePapers(),
           ...(rules.own
             ? { chapterMarks: Object.fromEntries(Object.entries(rules.own).map(([id, v]) => [id, Number(v) || 0])) }
             : { chapterIds: chapterIds.length === subject.chapters.length ? [] : chapterIds, ...(Number(marks) > 0 ? { targetMarks: Number(marks) } : {}) }),
@@ -164,10 +179,16 @@ export default function FacultyBuilder() {
                   <>
                     <p className="font-semibold">{paper.title}</p>
                     <p className="mb-3 text-sm text-muted-foreground"><strong className="text-foreground">{paper.marks}</strong> marks · <strong className="text-foreground">{paper.questions.length}</strong> questions · {paper.durationMins} min{paper.drafts > 0 && ` · ${paper.drafts} draft`}</p>
+                    <p className="mb-3 text-xs text-muted-foreground">{levelsLine(paper.levels, paper.levelTarget)}</p>
                     {paper.weightage && <p className="mb-3 text-xs text-muted-foreground">{paper.weightage === 'own' ? 'Follows your chapter marks.' : 'Follows the CBSE unit marks.'}</p>}
                     {paper.arShort > 0 && (
                       <Alert className="mb-3 border-amber-500/40 bg-amber-500/10"><AlertTriangle className="size-4" /><AlertDescription className="text-xs">
                         {paper.arShort} assertion-reason question{paper.arShort === 1 ? ' is' : 's are'} missing: the bank has none to use for these chapters, so ordinary multiple choice is there instead.
+                      </AlertDescription></Alert>
+                    )}
+                    {paper.repeated > 0 && (
+                      <Alert className="mb-3 border-amber-500/40 bg-amber-500/10"><AlertTriangle className="size-4" /><AlertDescription className="text-xs">
+                        {paper.repeated} question{paper.repeated === 1 ? ' repeats' : 's repeat'} from papers you downloaded here ({paper.repeatedIn.join(', ')}): there are not enough unused ones for these chapters.
                       </AlertDescription></Alert>
                     )}
                     {(paper.shortBy > 0 || paper.missingQuestions > 0) && (
@@ -178,7 +199,7 @@ export default function FacultyBuilder() {
                     <label className="mb-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={showAnswers} onChange={(e) => setShowAnswers(e.target.checked)} /> Show answer key</label>
                     <div className="flex gap-2">
                       <Button variant="outline" onClick={() => setVariant((v) => v + 1)} disabled={busy}><Shuffle className="size-4" /> Shuffle</Button>
-                      <Button className="flex-1" onClick={() => setPreview(true)} disabled={busy}><FileDown className="size-4" /> PDF / Word</Button>
+                      <Button className="flex-1" onClick={() => { rememberPaper(paper); setPreview(true); }} disabled={busy}><FileDown className="size-4" /> PDF / Word</Button>
                     </div>
                   </>
                 )}

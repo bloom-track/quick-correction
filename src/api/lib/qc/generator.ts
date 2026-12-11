@@ -6,9 +6,13 @@
  * the chosen chapters, one at a time, always taking the question that best
  * closes the gaps so far: chapters in proportion to how the board weights them,
  * difficulty in the board's mix for that section, and as many topics as it can.
- * It avoids the teacher's recent questions, and topics still waiting on the
- * syllabus check, unless nothing else fits. `variant` gives a different paper
+ * A question used on an earlier paper, or a reworded copy of one, comes back only
+ * when no unused one fits, the longest unused first. Topics still waiting on the
+ * syllabus check are kept out the same way. `variant` gives a different paper
  * for the same request.
+ *
+ * A paper's marks are split 40% easy, 40% medium and 20% hard (Class 10 Basic keeps
+ * its own mix), and each section runs from easy to hard.
  *
  * A full 80-mark CBSE paper over all chapters also adds up to the board's marks
  * for each unit exactly (units.ts), choices and swaps included. A teacher can
@@ -23,9 +27,28 @@ import { planUnits, unitsFor, type Unit } from './units.js';
 const error = errorClass.get();
 
 type Sec = { title: string; type: QuestionType; count: number; marksEach: number; note: string; choices?: number };
-type Q = { id: string; type: string; marks: number; topicId: string; chapterId: string; complexity: string; hasAnswer: boolean; held: boolean; doubtful: boolean; words: Set<string> };
+type Q = { id: string; type: string; marks: number; topicId: string; chapterId: string; complexity: string; hasAnswer: boolean; held: boolean; doubtful: boolean; words: Set<string>;
+  /** How many papers ago it, or a reworded copy of it, was last used (0 = the latest). Infinity if never. */
+  age: number };
 
-/** Easy, medium, hard shares per slot, from the board papers (docs/content/QUESTION_BANK_PLAN.md). */
+const isUsed = (q: Q) => q.age !== Infinity;
+/**
+ * The candidates to choose among: the unused ones; once those run out, the ones used
+ * longest ago. A question possibly outside the syllabus comes after any of these.
+ */
+function freshest(qs: Q[]): Q[] {
+  const sound = qs.some((q) => !q.doubtful) ? qs.filter((q) => !q.doubtful) : qs;
+  const oldest = sound.reduce((n, q) => Math.max(n, q.age), -1);
+  return sound.filter((q) => q.age === oldest);
+}
+
+type Level = 'easy' | 'medium' | 'hard';
+export type Levels = Record<Level, number>;
+const LEVELS: Level[] = ['easy', 'medium', 'hard'];
+/** Share of a paper's marks at each level. */
+const SPLIT: Levels = { easy: 0.4, medium: 0.4, hard: 0.2 };
+
+/** Where each level usually sits: shares per slot, from the board papers (docs/content/QUESTION_BANK_PLAN.md). */
 const MIX: Record<string, Record<string, number>> = {
   A: { easy: 0.5, medium: 0.45, hard: 0.05 },
   B: { easy: 0.25, medium: 0.7, hard: 0.05 },
@@ -67,10 +90,39 @@ function rng(seed: number) {
 }
 
 /**
+ * How many easy, medium and hard questions each section takes, so the paper's marks
+ * land on the split. Among the ways of doing that, the one nearest to where the board
+ * puts each level: hard in the long answers, easy in the short ones.
+ */
+function planLevels(sections: { count: number; marksEach: number; mix: Record<string, number>; have: Levels }[]): Levels[] {
+  const total = sections.reduce((n, s) => n + s.count * s.marksEach, 0);
+  let states = new Map<string, { easy: number; hard: number; cost: number; plan: Levels[] }>([['0:0', { easy: 0, hard: 0, cost: 0, plan: [] }]]);
+  for (const s of sections) {
+    const next: typeof states = new Map();
+    for (const st of states.values()) {
+      for (let e = 0; e <= Math.min(s.count, s.have.easy); e++) {
+        for (let h = 0; h <= Math.min(s.count - e, s.have.hard); h++) {
+          const take: Levels = { easy: e, medium: s.count - e - h, hard: h };
+          // Asking for more medium than the bank has is possible, but only as a last resort.
+          const cost = st.cost + 100 * Math.max(0, take.medium - s.have.medium)
+            + LEVELS.reduce((n, l) => n + (take[l] - (s.mix[l] ?? 0) * s.count) ** 2 / s.count, 0);
+          const easy = st.easy + e * s.marksEach, hard = st.hard + h * s.marksEach;
+          const key = `${easy}:${hard}`;
+          if (!next.has(key) || cost < next.get(key)!.cost) next.set(key, { easy, hard, cost, plan: [...st.plan, take] });
+        }
+      }
+    }
+    states = next;
+  }
+  const off = (st: { easy: number; hard: number; cost: number }) => 1000 * (Math.abs(st.easy - SPLIT.easy * total) + Math.abs(st.hard - SPLIT.hard * total)) + st.cost;
+  return [...states.values()].sort((a, b) => off(a) - off(b))[0].plan;
+}
+
+/**
  * Picks `count` questions for a section. Each step scores every candidate on what the
  * section still lacks; a little seeded noise makes each variant a different paper.
  */
-function pick(cands: Q[], count: number, slot: string, sectionType: string, weights: Map<string, number>, avoid: Set<string>, r: () => number, paperNeed: Map<string, number>, basic: boolean, quota?: { unitOf: Map<string, number>; left: number[] }, strict = false): Q[] {
+function pick(cands: Q[], count: number, slot: string, sectionType: string, weights: Map<string, number>, r: () => number, paperNeed: Map<string, number>, basic: boolean, quota?: { unitOf: Map<string, number>; left: number[] }, strict = false, levels?: Levels): Q[] {
   const table = basic ? BASIC_MIX : MIX;
   const mix = table[slot] ?? table.C;
   const chapters = [...new Set(cands.map((q) => q.chapterId))];
@@ -93,22 +145,24 @@ function pick(cands: Q[], count: number, slot: string, sectionType: string, weig
     // A question without an answer can't be marked: only when nothing else is open.
     // While another unit plan can still be tried, leave the place empty instead.
     const answeredOnly = strict || left.some((q) => q.hasAnswer && open(q) && !(noMoreAr && q.type === 'assertion_reason'));
-    left.forEach((q, i) => {
-      if (noMoreAr && q.type === 'assertion_reason') return;
-      if (answeredOnly && !q.hasAnswer) return;
-      if (arOnly && !(q.type === 'assertion_reason' && q.hasAnswer && !q.doubtful)) return;
-      if (quota && !(quota.left[quota.unitOf.get(q.chapterId)!] > 0)) return; // its unit has its share here
+    const eligible = left.filter((q) =>
+      !(noMoreAr && q.type === 'assertion_reason')
+      && !(answeredOnly && !q.hasAnswer)
+      && !(arOnly && !(q.type === 'assertion_reason' && q.hasAnswer && !q.doubtful))
+      && open(q)); // its unit has its share here
+    let cands = freshest(eligible);
+    // The section's places at each level: the scarcer levels first, while there is a question to fill one.
+    const due = levels && (['hard', 'easy', 'medium'] as Level[]).find((l) => levels[l] > 0 && cands.some((q) => q.complexity === l));
+    if (due) cands = cands.filter((q) => q.complexity === due);
+    cands.forEach((q) => {
       const chapterGap = ((weights.get(q.chapterId) ?? 1) / totalW) * done - (n.chapter.get(q.chapterId) ?? 0);
-      const levelGap = (mix[q.complexity] ?? 0) * done - (n.level.get(q.complexity) ?? 0);
+      const levelGap = levels ? 0 : (mix[q.complexity] ?? 0) * done - (n.level.get(q.complexity) ?? 0);
       // Marks this chapter is still owed across the whole paper, in questions of this size.
       const owed = (paperNeed.get(q.chapterId) ?? 0) / q.marks;
       let score = 3 * chapterGap + 2 * owed + (basic ? 4 : 1.5) * levelGap - 1.2 * (n.topic.get(q.topicId) ?? 0) + r() * noise;
       if (arWanted) score += q.type === 'assertion_reason' ? (ar < arWanted ? 1.5 : -3) : 0;
       if (q.held) score -= 10; // waiting on the syllabus check
-      if (q.doubtful) score -= 10; // may be outside the syllabus: reusing a good question comes first
-      // This teacher used it recently. Worse than a held question, better than one that can't be marked.
-      if (avoid.has(q.id)) score -= 12;
-      if (score > bestScore) { bestScore = score; best = i; }
+      if (score > bestScore) { bestScore = score; best = left.indexOf(q); }
     });
     if (best < 0) break;
     const [q] = left.splice(best, 1);
@@ -120,6 +174,7 @@ function pick(cands: Q[], count: number, slot: string, sectionType: string, weig
     paperNeed.set(q.chapterId, (paperNeed.get(q.chapterId) ?? 0) - q.marks);
     n.topic.set(q.topicId, (n.topic.get(q.topicId) ?? 0) + 1);
     n.level.set(q.complexity, (n.level.get(q.complexity) ?? 0) + 1);
+    if (levels) levels[q.complexity as Level]--;
     if (q.type === 'assertion_reason') ar++;
   }
   return out;
@@ -140,11 +195,17 @@ export type Generated = {
   missing: number;
   /** Assertion-reason places that had to take an ordinary multiple-choice question. */
   arShort: number;
+  /** Questions, OR alternatives included, that an earlier paper already used, and the sections holding them. */
+  repeated: number;
+  repeatedIn: string[];
+  /** Marks at each level, and what the split asks for (nothing for Class 10 Basic). */
+  levels: Levels;
+  levelTarget: Levels | null;
   /** Whose marks per unit or chapter the paper follows exactly, if any. */
   weightage: 'cbse' | 'own' | null;
 };
 
-export async function generatePaper(input: { patternId: string; chapterIds?: string[]; variant?: number; targetMarks?: number; avoidIds?: string[]; includeDrafts?: boolean; swaps?: string[]; chapterMarks?: Record<string, number>; level?: string; attempt?: number }): Promise<Generated> {
+export async function generatePaper(input: { patternId: string; chapterIds?: string[]; variant?: number; targetMarks?: number; earlier?: string[][]; includeDrafts?: boolean; swaps?: string[]; chapterMarks?: Record<string, number>; level?: string; attempt?: number }): Promise<Generated> {
   const db = await databaseClass.get();
   const pattern = await db.paperPattern.findUnique({ where: { id: input.patternId } });
   if (!pattern || !pattern.isActive) throw error.badRequest('Pick one of the available paper patterns');
@@ -185,7 +246,19 @@ export async function generatePaper(input: { patternId: string; chapterIds?: str
     // Flagged as possibly outside the syllabus, as opposed to merely not tagged yet.
     doubtful: !!q.pattern && q.pattern.scope === 'verify' && q.pattern.targetEasy + q.pattern.targetMedium + q.pattern.targetHard === 0,
     words: wordsOf(q.text ?? '', q.options),
+    age: Infinity,
   }));
+
+  // `earlier` lists the questions of past papers, the latest paper first.
+  const lastUsed = new Map<string, number>();
+  (input.earlier ?? []).forEach((ids, age) => ids.forEach((id) => { if (!lastUsed.has(id)) lastUsed.set(id, age); }));
+  if (lastUsed.size) {
+    const past = pool.filter((q) => lastUsed.has(q.id));
+    for (const q of pool) {
+      // A reworded copy of a used question reads as the same question, so it counts as used.
+      q.age = past.reduce((n, p) => (lastUsed.get(p.id)! < n && areTwins(p.words, q.words) ? lastUsed.get(p.id)! : n), lastUsed.get(q.id) ?? Infinity);
+    }
+  }
 
   // How often the board asks each chapter in each section, in today's paper format.
   const nameToId = new Map<string, string>(wanted.map((c: any) => [c.name, c.id]));
@@ -212,7 +285,6 @@ export async function generatePaper(input: { patternId: string; chapterIds?: str
   const variant = input.variant ?? 0;
   const attempt = input.attempt ?? 0;
   const r = rng(variant + 1 + attempt * 1009);
-  const avoid = new Set(input.avoidIds ?? []);
 
   // The board's unit marks apply to the full paper only: all chapters, 80 marks.
   const subject = await db.curriculumNode.findUnique({ where: { id: pattern.subjectId }, include: { parent: { include: { parent: true } } } });
@@ -240,7 +312,9 @@ export async function generatePaper(input: { patternId: string; chapterIds?: str
   }), r);
   // Tagged questions with answers if they can fill every unit; else untagged ones too,
   // and only then ones without an answer. Doubtful ones never decide the plan.
-  const plan = planWith((q) => q.hasAnswer && !q.held)
+  // Unused questions first, so a unit's share is not planned around ones already set.
+  const plan = (lastUsed.size ? planWith((q) => !isUsed(q) && q.hasAnswer && !q.held) ?? planWith((q) => !isUsed(q) && q.hasAnswer && !q.doubtful) : null)
+    ?? planWith((q) => q.hasAnswer && !q.held)
     ?? planWith((q) => q.hasAnswer && !q.doubtful)
     ?? planWith((q) => !q.doubtful);
   if (own && !plan) {
@@ -266,24 +340,77 @@ export async function generatePaper(input: { patternId: string; chapterIds?: str
   // Big-mark sections choose first, so the many 1-mark questions can even out the chapters.
   const byMarks = sections.map((s, i) => ({ s, i })).sort((a, b) => b.s.marksEach - a.s.marksEach);
   const built: LayoutSection[] = [];
+  // The easy, medium and hard places of each section, from what is left unused to fill them.
+  const levelPlan = basic ? null : planLevels(sections.map((s) => {
+    const all = pool.filter((q) => fitsType(q.type, s.type) && q.marks === s.marksEach && q.hasAnswer && !q.doubtful);
+    const tagged = all.filter((q) => !q.held).length >= s.count ? all.filter((q) => !q.held) : all;
+    const unused = tagged.filter((q) => !isUsed(q));
+    const from = unused.length >= s.count ? unused : tagged;
+    const have = Object.fromEntries(LEVELS.map((l) => [l, from.filter((q) => q.complexity === l).length])) as Levels;
+    return { count: s.count, marksEach: s.marksEach, mix: MIX[slotOf(s.type, s.marksEach)] ?? MIX.C, have };
+  }));
   for (const { s, i } of byMarks) {
     const slot = slotOf(s.type, s.marksEach);
     const fits = (q: Q) => fitsType(q.type, s.type) && q.marks === s.marksEach && !used.has(q.id) && !twinOfPaper(q);
-    const chosen = pick(pool.filter(fits), s.count, slot, s.type, weightsFor(slot), avoid, r, paperNeed, basic, plan ? { unitOf, left: [...plan[i]] } : undefined, !!plan && attempt < 8);
+    const chosen = pick(pool.filter(fits), s.count, slot, s.type, weightsFor(slot), r, paperNeed, basic, plan ? { unitOf, left: [...plan[i]] } : undefined, !!plan && attempt < 8, levelPlan ? { ...levelPlan[i] } : undefined);
     chosen.forEach((q) => { used.add(q.id); onPaperQs.push(q); });
     missing += s.count - chosen.length;
 
+    built[i] = { title: s.title, note: s.note, type: s.type, marksEach: s.marksEach, questionIds: chosen.map((q) => q.id) };
+  }
+  // A unit's share can leave a section without a question of the level planned for it. So swap
+  // questions for others of the same kind and unit until the paper is as near the split as the bank allows.
+  if (levelPlan) {
+    const byId = new Map(pool.map((q) => [q.id, q]));
+    const total = built.reduce((n, s) => n + s.questionIds.length * s.marksEach, 0);
+    const gap = (at: Levels) => Math.abs(at.easy - SPLIT.easy * total) + Math.abs(at.hard - SPLIT.hard * total);
+    const at: Levels = { easy: 0, medium: 0, hard: 0 };
+    for (const q of onPaperQs) at[q.complexity as Level] += q.marks;
+    for (;;) {
+      let best: { section: LayoutSection; out: Q; in: Q; gain: number } | null = null;
+      for (const section of built) {
+        for (const id of section.questionIds) {
+          const q = byId.get(id)!;
+          for (const x of pool) {
+            // Never at the price of a repeat, an unanswered question or one the first choice kept out.
+            if (x.type !== q.type || x.marks !== q.marks || x.complexity === q.complexity || used.has(x.id)) continue;
+            if (!x.hasAnswer || x.doubtful || (x.held && !q.held) || x.age < q.age || !sameUnit(x, q)) continue;
+            const after = { ...at };
+            after[q.complexity as Level] -= q.marks;
+            after[x.complexity as Level] += x.marks;
+            const gain = gap(at) - gap(after);
+            if (gain <= (best?.gain ?? 0) || onPaperQs.some((p) => p.id !== q.id && areTwins(p.words, x.words))) continue;
+            best = { section, out: q, in: x, gain };
+          }
+        }
+      }
+      if (!best) break;
+      const { section, out, in: add } = best;
+      section.questionIds = section.questionIds.map((id) => (id === out.id ? add.id : id));
+      used.delete(out.id);
+      used.add(add.id);
+      onPaperQs.splice(onPaperQs.indexOf(out), 1, add);
+      at[out.complexity as Level] -= out.marks;
+      at[add.complexity as Level] += add.marks;
+    }
+  }
+
+  for (const { s, i } of byMarks) {
+    const fits = (q: Q) => fitsType(q.type, s.type) && q.marks === s.marksEach && !used.has(q.id) && !twinOfPaper(q);
+    const chosen = built[i].questionIds.map((id) => pool.find((q) => q.id === id)!);
     // Internal choice: an OR alternative of the same kind, from the same chapter where possible.
     const alternates: Record<string, string> = {};
     for (const q of [...chosen].sort(() => r() - 0.5)) {
       if (Object.keys(alternates).length >= (s.choices ?? 0)) break;
       const usable = pool.filter((x) => fits(x) && x.hasAnswer && !x.doubtful && x.type === q.type && sameUnit(x, q));
       // Tagged questions first; a bank that is not tagged yet still gets its choices.
-      const options = usable.some((x) => !x.held) ? usable.filter((x) => !x.held) : usable;
+      const fresh = freshest(usable.some((x) => !x.held) ? usable.filter((x) => !x.held) : usable);
+      // The alternative should be as hard as the question it stands in for.
+      const options = fresh.some((x) => x.complexity === q.complexity) ? fresh.filter((x) => x.complexity === q.complexity) : fresh;
       const alt = options.filter((x) => x.chapterId === q.chapterId && x.topicId !== q.topicId)[0] ?? options.find((x) => x.chapterId === q.chapterId) ?? options[0];
       if (alt) { alternates[q.id] = alt.id; used.add(alt.id); onPaperQs.push(alt); }
     }
-    built[i] = { title: s.title, note: s.note, type: s.type, marksEach: s.marksEach, questionIds: chosen.map((q) => q.id), ...(Object.keys(alternates).length ? { alternates } : {}) };
+    if (Object.keys(alternates).length) built[i].alternates = alternates;
   }
   const layout = built;
 
@@ -294,8 +421,9 @@ export async function generatePaper(input: { patternId: string; chapterIds?: str
   // unused questions, biggest first, or drop the biggest while over.
   const target = targetMarks;
   if (target) {
-    const rest = pool.filter((x) => !used.has(x.id)).sort((a, b) => Number(a.doubtful) - Number(b.doubtful) || Number(b.hasAnswer) - Number(a.hasAnswer) || Number(a.held) - Number(b.held) || r() - 0.5);
-    for (const q of rest.sort((a, b) => b.marks - a.marks)) {
+    const rest = pool.filter((x) => !used.has(x.id)).sort((a, b) => Number(a.doubtful) - Number(b.doubtful) || Number(b.hasAnswer) - Number(a.hasAnswer) || Number(isUsed(a)) - Number(isUsed(b)) || Number(a.held) - Number(b.held) || r() - 0.5);
+    // Unused before used (longest unused first), and the biggest first within each.
+    for (const q of rest.sort((a, b) => (a.age === b.age ? b.marks - a.marks : a.age > b.age ? -1 : 1))) {
       if (marks >= target) break;
       if (marks + q.marks > target) continue;
       if (twinOfPaper(q)) continue;
@@ -337,9 +465,8 @@ export async function generatePaper(input: { patternId: string; chapterIds?: str
     // The rest of the paper, without the question being swapped out: its replacement may
     // look like it, but must not look like anything else on the paper.
     const others = pool.filter((p) => onPaper.has(p.id) && p.id !== old);
-    const best = pool
-      .filter((x) => x.type === q.type && x.marks === q.marks && sameUnit(x, q) && x.hasAnswer && !x.doubtful && !onPaper.has(x.id) && !swappedOut.has(x.id) && x.id !== old && !others.some((p) => areTwins(p.words, x.words)))
-      .map((x) => ({ x, score: (x.held ? -4 : 0) + (x.chapterId === q.chapterId ? 8 : 0) + (x.complexity === q.complexity ? 3 : 0) + (x.topicId === q.topicId ? 1 : 0) - (avoid.has(x.id) ? 5 : 0) + roll() }))
+    const best = freshest(pool.filter((x) => x.type === q.type && x.marks === q.marks && sameUnit(x, q) && x.hasAnswer && !x.doubtful && !onPaper.has(x.id) && !swappedOut.has(x.id) && x.id !== old && !others.some((p) => areTwins(p.words, x.words))))
+      .map((x) => ({ x, score: (x.held ? -4 : 0) + (x.chapterId === q.chapterId ? 8 : 0) + (x.complexity === q.complexity ? 3 : 0) + (x.topicId === q.topicId ? 1 : 0) + roll() }))
       .sort((a, b) => b.score - a.score)[0]?.x;
     if (!best) continue; // nothing else fits: the question stays
     swappedOut.add(old);
@@ -351,9 +478,20 @@ export async function generatePaper(input: { patternId: string; chapterIds?: str
   // (Q19 and Q20 of 20), so they go last. Done after the top-up and the swaps, which
   // can add or replace questions, and before the ids are flattened into paper order.
   const typeOf = new Map(pool.map((q) => [q.id, q.type]));
-  for (const s of finalLayout) if (s.type === 'mcq') s.questionIds = assertionReasonLast(s.questionIds, typeOf);
+  const levelOf = new Map(pool.map((q) => [q.id, q.complexity as Level]));
+  for (const s of finalLayout) {
+    s.questionIds = [...s.questionIds].sort((a, b) => LEVELS.indexOf(levelOf.get(a)!) - LEVELS.indexOf(levelOf.get(b)!));
+    if (s.type === 'mcq') s.questionIds = assertionReasonLast(s.questionIds, typeOf);
+  }
+  const levels: Levels = { easy: 0, medium: 0, hard: 0 };
+  for (const s of finalLayout) for (const id of s.questionIds) levels[levelOf.get(id)!] += marksOf.get(id) ?? 0;
+  const total = levels.easy + levels.medium + levels.hard;
+  const levelTarget = basic ? null : { easy: Math.round(total * SPLIT.easy), medium: total - Math.round(total * SPLIT.easy) - Math.round(total * SPLIT.hard), hard: Math.round(total * SPLIT.hard) };
   const questionIds = finalLayout.flatMap((s) => s.questionIds);
   if (!questionIds.length) throw error.badRequest('The question bank has no questions for these chapters and this pattern yet');
+
+  const reused = new Set(pool.filter(isUsed).map((q) => q.id));
+  const repeats = finalLayout.map((s) => ({ title: s.title, n: [...s.questionIds, ...Object.values(s.alternates ?? {})].filter((id) => reused.has(id)).length }));
 
   return {
     patternId: pattern.id,
@@ -368,6 +506,10 @@ export async function generatePaper(input: { patternId: string; chapterIds?: str
     durationMins: target ? Math.max(30, Math.round((marks * 1.5) / 15) * 15) : pattern.durationMins,
     missing,
     arShort: Math.max(0, finalLayout.filter((s) => s.type === 'mcq').reduce((n, s) => n + Math.round(s.questionIds.length / 10) - s.questionIds.filter((id) => typeOf.get(id) === 'assertion_reason').length, 0)),
+    repeated: repeats.reduce((n, s) => n + s.n, 0),
+    repeatedIn: repeats.filter((s) => s.n).map((s) => s.title),
+    levels,
+    levelTarget,
     weightage: !plan || missing > 0 ? null : own ? 'own' : 'cbse',
   };
 }
