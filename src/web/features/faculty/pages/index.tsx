@@ -36,7 +36,10 @@ function madePapers(): string[][] {
 function rememberPaper(p: FacultyPreview) {
   const ids = p.layout.flatMap((s) => [...s.questionIds, ...Object.values(s.alternates ?? {})]);
   const rest = madePapers().filter((x) => JSON.stringify(x) !== JSON.stringify(ids));
-  try { localStorage.setItem(MADE_KEY, JSON.stringify([ids, ...rest].slice(0, 30))); } catch { /* storage full or blocked: only the memory is lost */ }
+  // All of this goes with every preview, and the server takes 100 KB, so the oldest papers drop off.
+  let held = 0;
+  const kept = [ids, ...rest].filter((x) => (held += x.length) <= 2000).slice(0, 30);
+  try { localStorage.setItem(MADE_KEY, JSON.stringify(kept)); } catch { /* storage full or blocked: only the memory is lost */ }
 }
 
 /** The paper's general instructions, written from the sections actually on it. */

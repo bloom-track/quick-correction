@@ -32,7 +32,7 @@ export type Levels = { easy: number; medium: number; hard: number };
 /** Says what a paper's difficulty is, and whether the bank could meet the 40/40/20 split. */
 export const levelsLine = (levels: Levels, target?: Levels | null) =>
   `Easy ${levels.easy} · Medium ${levels.medium} · Hard ${levels.hard} marks`
-  + (target && (Math.abs(levels.easy - target.easy) > 2 || Math.abs(levels.hard - target.hard) > 2) ? `. The aim is ${target.easy} · ${target.medium} · ${target.hard}, but there are not enough unused questions of each level for these chapters.` : '');
+  + (target && (Math.abs(levels.easy - target.easy) > 2 || Math.abs(levels.hard - target.hard) > 2) ? `. The aim is ${target.easy} · ${target.medium} · ${target.hard}, but there are not enough suitable questions for these chapters.` : '');
 
 export type Preview = {
   preview: true; title: string; pattern: string; durationMins: number; marks: number;
