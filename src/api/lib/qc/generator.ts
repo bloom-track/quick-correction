@@ -32,6 +32,8 @@ type Q = { id: string; type: string; marks: number; topicId: string; chapterId: 
   age: number };
 
 const isUsed = (q: Q) => q.age !== Infinity;
+/** How many of the latest papers are searched for reworded copies of a question (exact repeats: all). */
+const TWIN_PAPERS = 50;
 /**
  * The candidates to choose among: the unused ones; once those run out, the ones used
  * longest ago. A question possibly outside the syllabus comes after any of these.
@@ -254,10 +256,20 @@ export async function generatePaper(input: { patternId: string; chapterIds?: str
   const lastUsed = new Map<string, number>();
   (input.earlier ?? []).forEach((ids, age) => ids.forEach((id) => { if (!lastUsed.has(id)) lastUsed.set(id, age); }));
   if (lastUsed.size) {
-    const past = pool.filter((q) => lastUsed.has(q.id));
+    // An exact repeat is found by id, however old the paper. A reworded copy (a twin) costs a word
+    // comparison, so it is looked for only among the latest papers' questions and in the same chapter.
+    const recent = new Map<string, Q[]>();
     for (const q of pool) {
+      if ((lastUsed.get(q.id) ?? Infinity) < TWIN_PAPERS) recent.set(q.chapterId, [...(recent.get(q.chapterId) ?? []), q]);
+    }
+    for (const q of pool) {
+      let age = lastUsed.get(q.id) ?? Infinity;
       // A reworded copy of a used question reads as the same question, so it counts as used.
-      q.age = past.reduce((n, p) => (lastUsed.get(p.id)! < n && areTwins(p.words, q.words) ? lastUsed.get(p.id)! : n), lastUsed.get(q.id) ?? Infinity);
+      for (const p of recent.get(q.chapterId) ?? []) {
+        const at = lastUsed.get(p.id)!;
+        if (at < age && areTwins(p.words, q.words)) age = at;
+      }
+      q.age = age;
     }
   }
 

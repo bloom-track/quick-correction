@@ -162,8 +162,9 @@ export const tutorService = {
     const teacherId = _teacherId;
     if (!input.patternId) throw error.badRequest('Pick a paper pattern');
     const targetMarks = input.targetMarks && input.targetMarks > 0 ? Math.min(Math.round(input.targetMarks), 200) : undefined;
-    // Every paper this teacher saved, latest first, "OR" alternatives included.
-    const past = await (await databaseClass.get()).paper.findMany({ where: { teacherId }, orderBy: { createdAt: 'desc' }, select: { questionIds: true, layout: true } });
+    // The papers this teacher saved, latest first, "OR" alternatives included. Exact repeats are
+    // avoided across all of them; the generator only searches the latest ones for reworded copies.
+    const past = await (await databaseClass.get()).paper.findMany({ where: { teacherId }, orderBy: { createdAt: 'desc' }, take: 500, select: { questionIds: true, layout: true } });
     const earlier = past.map((p: { questionIds: unknown; layout: unknown }) => [
       ...(p.questionIds as string[]),
       ...((p.layout as LayoutSection[] | null) ?? []).flatMap((s) => Object.values(s.alternates ?? {})),
