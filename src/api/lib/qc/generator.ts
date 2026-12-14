@@ -327,9 +327,14 @@ export async function generatePaper(input: { patternId: string; chapterIds?: str
   // and only then ones without an answer. Doubtful ones never decide the plan.
   // Unused questions first, so a unit's share is not planned around ones already set. Where they
   // can't fill every unit, as few places as possible are opened to used ones, section by section.
-  const reuseSets = sections.reduce<number[][]>((sets, _, i) => [...sets, ...sets.map((x) => [...x, i])], [[]]);
   const places = (set: number[]) => set.reduce((n, i) => n + sections[i].count, 0);
   const fromUnused = () => {
+    if (!units) return null; // no unit plan to build, so nothing to search for
+    // Every combination of sections for up to 6 sections (64 tries); beyond that, none, each alone, then all.
+    const all = sections.map((_, i) => i);
+    const reuseSets = sections.length <= 6
+      ? sections.reduce<number[][]>((sets, _, i) => [...sets, ...sets.map((x) => [...x, i])], [[]])
+      : [[], ...all.map((i) => [i]), all];
     for (const reuse of reuseSets.sort((a, b) => places(a) - places(b))) {
       const found = planWith((q, i) => q.hasAnswer && !q.held && (!isUsed(q) || reuse.includes(i)));
       if (found) return found;
