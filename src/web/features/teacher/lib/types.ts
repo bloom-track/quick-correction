@@ -36,7 +36,7 @@ export const levelsLine = (levels: Levels, target?: Levels | null) =>
 
 export type Preview = {
   preview: true; title: string; pattern: string; durationMins: number; marks: number;
-  shortBy: number; missingQuestions: number; weightage?: 'cbse' | 'own' | null; arShort?: number; repeated?: number; repeatedIn?: string[]; levels?: Levels; levelTarget?: Levels | null; layout: LayoutSection[]; questions: Question[];
+  shortBy: number; missingQuestions: number; weightage?: 'cbse' | 'own' | null; arShort?: number; repeated?: number; repeatedIn?: string[]; levels?: Levels; levelTarget?: Levels | null; /** When the preview looked at the teacher's earlier papers; creating the paper looks as of then. */ asOf?: string; layout: LayoutSection[]; questions: Question[];
 };
 
 export type SubmissionStatus = 'assigned' | 'evaluating' | 'evaluated' | 'failed';

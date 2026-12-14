@@ -98,7 +98,7 @@ export default function NewPaperPage() {
     if (saving || !preview) return;
     setSaving(true);
     try {
-      const r = await api.post<{ paper: { id: string } }>('/api/tutor/papers', { ...body, ...(title.trim() ? { title: title.trim() } : {}) });
+      const r = await api.post<{ paper: { id: string } }>('/api/tutor/papers', { ...body, ...(preview.asOf ? { asOf: preview.asOf } : {}), ...(title.trim() ? { title: title.trim() } : {}) });
       toast.success('Paper created');
       navigate(`/teacher/papers/${r.paper.id}`);
     } catch (err) {

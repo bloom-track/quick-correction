@@ -157,14 +157,18 @@ export const tutorService = {
 
   async createPaper(
     _teacherId: string,
-    input: { patternId?: string; chapterIds?: string[]; targetMarks?: number; title?: string; variant?: number; preview?: boolean; swaps?: unknown; chapterMarks?: Record<string, number>; level?: string },
+    input: { patternId?: string; chapterIds?: string[]; targetMarks?: number; title?: string; variant?: number; preview?: boolean; swaps?: unknown; chapterMarks?: Record<string, number>; level?: string; asOf?: string },
   ) {
     const teacherId = _teacherId;
     if (!input.patternId) throw error.badRequest('Pick a paper pattern');
     const targetMarks = input.targetMarks && input.targetMarks > 0 ? Math.min(Math.round(input.targetMarks), 200) : undefined;
     // The papers this teacher saved, latest first, "OR" alternatives included. Exact repeats are
     // avoided across all of them; the generator only searches the latest ones for reworded copies.
-    const past = await (await databaseClass.get()).paper.findMany({ where: { teacherId }, orderBy: { createdAt: 'desc' }, take: 500, select: { questionIds: true, layout: true } });
+    // A preview reports the newest paper it counted (`asOf`); creating the paper counts nothing newer,
+    // so a paper saved in between cannot change which questions it gets: it is what the teacher saw.
+    const asked = input.asOf ? new Date(input.asOf) : null;
+    const upTo = asked && !Number.isNaN(asked.getTime()) ? { createdAt: { lte: asked } } : {};
+    const past = await (await databaseClass.get()).paper.findMany({ where: { teacherId, ...upTo }, orderBy: { createdAt: 'desc' }, take: 500, select: { questionIds: true, layout: true, createdAt: true } });
     const earlier = past.map((p: { questionIds: unknown; layout: unknown }) => [
       ...(p.questionIds as string[]),
       ...((p.layout as LayoutSection[] | null) ?? []).flatMap((s) => Object.values(s.alternates ?? {})),
@@ -179,7 +183,7 @@ export const tutorService = {
       return {
         preview: true, title, pattern: gen.patternName, durationMins: gen.durationMins, marks: gen.marks,
         shortBy, missingQuestions: gen.missing, layout: gen.layout, weightage: gen.weightage, arShort: gen.arShort,
-        repeated: gen.repeated, repeatedIn: gen.repeatedIn, levels: gen.levels, levelTarget: gen.levelTarget,
+        repeated: gen.repeated, repeatedIn: gen.repeatedIn, levels: gen.levels, levelTarget: gen.levelTarget, asOf: (past[0]?.createdAt ?? new Date(0)).toISOString(),
         questions: await questionsByIds(gen.questionIds, { layout: gen.layout, withAnswers: true }),
       };
     }

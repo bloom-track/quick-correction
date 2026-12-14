@@ -182,7 +182,7 @@ export default function ChatPage() {
     if (busy) return;
     setBusy(true);
     try {
-      const r = await api.post<{ paper: { id: string } }>('/api/tutor/papers', { ...m.req, title: m.preview.title });
+      const r = await api.post<{ paper: { id: string } }>('/api/tutor/papers', { ...m.req, ...(m.preview.asOf ? { asOf: m.preview.asOf } : {}), title: m.preview.title });
       toast.success('Paper created');
       navigate(`/teacher/papers/${r.paper.id}`);
     } catch (err) {
