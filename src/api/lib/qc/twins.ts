@@ -31,6 +31,8 @@ export function wordsOf(text: string, options?: unknown): Set<string> {
 /** True when two questions share almost all their words. Empty word sets never match. */
 export function areTwins(a: Set<string>, b: Set<string>): boolean {
   if (!a.size || !b.size) return false;
+  // Very different lengths can't share enough; this keeps checks against many past papers quick.
+  if (Math.min(a.size, b.size) < TWIN_SIMILARITY * Math.max(a.size, b.size)) return false;
   let common = 0;
   a.forEach((w) => { if (b.has(w)) common++; });
   return common / (a.size + b.size - common) >= TWIN_SIMILARITY;

@@ -21,6 +21,7 @@ import { QuestionFigure } from '@/shared/QuestionFigure';
 import { CARD, PageHeader } from '@/shared/ui';
 import { useLoad } from '../lib/useLoad';
 import type { Preview, Question, Subject } from '../lib/types';
+import { levelsLine } from '../lib/types';
 
 /** What the teacher has told us. A field left undefined has not been answered, so we ask. */
 type Draft = { patternId?: string; chapterIds?: string[]; marks?: number; marksDone?: boolean; variant: number };
@@ -181,7 +182,7 @@ export default function ChatPage() {
     if (busy) return;
     setBusy(true);
     try {
-      const r = await api.post<{ paper: { id: string } }>('/api/tutor/papers', { ...m.req, title: m.preview.title });
+      const r = await api.post<{ paper: { id: string } }>('/api/tutor/papers', { ...m.req, ...(m.preview.asOf ? { asOf: m.preview.asOf } : {}), title: m.preview.title });
       toast.success('Paper created');
       navigate(`/teacher/papers/${r.paper.id}`);
     } catch (err) {
@@ -398,6 +399,10 @@ function Row({ m, subject, picked, setPicked, onChip, onUse, onShuffle, onCreate
           </div>
         </div>
         <QuestionList preview={p} busy={busy} onSwap={latest ? (q) => onSwap(m, q) : undefined} />
+        {p.levels && <p className="mt-3 text-xs text-muted-foreground">{levelsLine(p.levels, p.levelTarget)}</p>}
+        {!!p.repeated && (
+          <p className="mt-3 rounded-xl bg-warning/15 px-3 py-2 text-xs">{p.repeated} question{p.repeated === 1 ? ' repeats' : 's repeat'} from your earlier papers ({p.repeatedIn?.join(', ')}): there are not enough unused ones for these chapters.</p>
+        )}
         {p.shortBy > 0 && (
           <p className="mt-3 rounded-xl bg-warning/15 px-3 py-2 text-xs">The question bank is {p.missingQuestions} question{p.missingQuestions === 1 ? '' : 's'} short for these chapters, so the paper has {p.shortBy} fewer marks than planned.</p>
         )}

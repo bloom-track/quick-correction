@@ -157,14 +157,23 @@ export const tutorService = {
 
   async createPaper(
     _teacherId: string,
-    input: { patternId?: string; chapterIds?: string[]; targetMarks?: number; title?: string; variant?: number; preview?: boolean; swaps?: unknown; chapterMarks?: Record<string, number>; level?: string },
+    input: { patternId?: string; chapterIds?: string[]; targetMarks?: number; title?: string; variant?: number; preview?: boolean; swaps?: unknown; chapterMarks?: Record<string, number>; level?: string; asOf?: string },
   ) {
     const teacherId = _teacherId;
     if (!input.patternId) throw error.badRequest('Pick a paper pattern');
     const targetMarks = input.targetMarks && input.targetMarks > 0 ? Math.min(Math.round(input.targetMarks), 200) : undefined;
-    const recent = await (await databaseClass.get()).paper.findMany({ where: { teacherId }, orderBy: { createdAt: 'desc' }, take: 10, select: { questionIds: true } });
-    const avoidIds = recent.flatMap((p: { questionIds: unknown }) => p.questionIds as string[]);
-    const gen = await generatePaper({ patternId: input.patternId, chapterIds: input.chapterIds, variant: input.variant ?? 0, targetMarks, avoidIds, chapterMarks: input.chapterMarks, level: input.level, swaps: Array.isArray(input.swaps) ? input.swaps.filter((x): x is string => typeof x === 'string').slice(0, 60) : [] });
+    // The papers this teacher saved, latest first, "OR" alternatives included. Exact repeats are
+    // avoided across all of them; the generator only searches the latest ones for reworded copies.
+    // A preview reports the newest paper it counted (`asOf`); creating the paper counts nothing newer,
+    // so a paper saved in between cannot change which questions it gets: it is what the teacher saw.
+    const asked = input.asOf ? new Date(input.asOf) : null;
+    const upTo = asked && !Number.isNaN(asked.getTime()) ? { createdAt: { lte: asked } } : {};
+    const past = await (await databaseClass.get()).paper.findMany({ where: { teacherId, ...upTo }, orderBy: { createdAt: 'desc' }, take: 500, select: { questionIds: true, layout: true, createdAt: true } });
+    const earlier = past.map((p: { questionIds: unknown; layout: unknown }) => [
+      ...(p.questionIds as string[]),
+      ...((p.layout as LayoutSection[] | null) ?? []).flatMap((s) => Object.values(s.alternates ?? {})),
+    ]);
+    const gen = await generatePaper({ patternId: input.patternId, chapterIds: input.chapterIds, variant: input.variant ?? 0, targetMarks, earlier, chapterMarks: input.chapterMarks, level: input.level, swaps: Array.isArray(input.swaps) ? input.swaps.filter((x): x is string => typeof x === 'string').slice(0, 60) : [] });
     const title = input.title?.trim() || (gen.allChapters ? gen.patternName : `${gen.patternName} — ${gen.chapterNames.length === 1 ? gen.chapterNames[0] : `${gen.chapterNames.length} chapters`}`);
     const shortBy = targetMarks && gen.marks < targetMarks ? targetMarks - gen.marks : 0;
 
@@ -174,6 +183,7 @@ export const tutorService = {
       return {
         preview: true, title, pattern: gen.patternName, durationMins: gen.durationMins, marks: gen.marks,
         shortBy, missingQuestions: gen.missing, layout: gen.layout, weightage: gen.weightage, arShort: gen.arShort,
+        repeated: gen.repeated, repeatedIn: gen.repeatedIn, levels: gen.levels, levelTarget: gen.levelTarget, asOf: (past[0]?.createdAt ?? new Date(0)).toISOString(),
         questions: await questionsByIds(gen.questionIds, { layout: gen.layout, withAnswers: true }),
       };
     }
